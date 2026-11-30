@@ -4,7 +4,7 @@
 // also the panel on every desktop page (MonsPanel, in Shell.jsx), which tells her the page. Files can be
 // dropped, pasted or attached (screenshots, flyers, PDF price lists): they go to the mons-uploads
 // bucket and the Worker hands them to her with the message.
-import { Check, Download, FileText, Paperclip, Send, Sparkles, X } from "lucide-react";
+import { Check, Download, FileText, Mic, Paperclip, Send, Sparkles, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
@@ -14,6 +14,8 @@ import { SkeletonRows } from "../motion";
 import { ErrorNote, Modal, btn, btnGhost, card, input } from "../ui";
 import { when } from "../crm";
 import MonsUsage from "../MonsUsage";
+import { Viewer, kindOf } from "./FilesTab";
+import { DesignView, downloadPng, isDesign } from "../Design";
 
 // what she can read, as the mons-uploads bucket and the Worker allow (admin/worker/mons.js FILE_TYPES)
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -25,12 +27,21 @@ const typeOf = (f) => BY_END[f.name.split(".").pop().toLowerCase()] ?? f.type;
 const MAX_FILES = 5;
 const MAX_MB = 10;
 const UPLOADS = "mons-uploads";
+// the browser's own speech-to-text (Chrome, Edge, Safari; not Firefox, where the mic button hides)
+const Speech = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition);
 
 async function openFile(f) {
   const { signedUrl } = await run(supabase.storage.from(UPLOADS).createSignedUrl(f.path, 300));
   window.open(signedUrl, "_blank", "noopener");
 }
 const isWord = (f) => /\.docx$/i.test(f.name);
+// what opens in the admin's own full-screen viewer (FilesTab's): the rest still opens in a tab
+const inApp = (f) => isWord(f) || isDesign(f) || ["pdf", "image", "csv"].includes(kindOf(f.name));
+async function download(f) {
+  if (isDesign(f)) return downloadPng(f); // a design downloads as the picture, not its HTML
+  const { signedUrl } = await run(supabase.storage.from(UPLOADS).createSignedUrl(f.path, 300, { download: f.name }));
+  location.assign(signedUrl); // served as an attachment, so the page stays put
+}
 
 // A Word draft Mons made, laid out like Word, inside the admin (the file never leaves for an
 // outside viewer). docx-preview draws it into a shadow root; its stylesheet is handed over as a
@@ -222,8 +233,29 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   const [files, setFiles] = useState([]);
   const [drag, setDrag] = useState(false);
   const [preview, setPreview] = useState(null); // a Word draft being looked at
+  const [design, setDesign] = useState(null); // a graphic she laid out, being looked at
+  const [viewing, setViewing] = useState(null); // { file, url }: a PDF, photo or CSV being looked at
   const end = useRef(null);
   const picker = useRef(null);
+  const rec = useRef(null); // the dictation running, if any
+  const [listening, setListening] = useState(false);
+
+  // dictate into the box, after what's already typed; tap again (or send) to stop
+  function listen() {
+    if (rec.current) return rec.current.stop();
+    const r = new Speech();
+    r.lang = "en-PH"; // English with Filipino names and places; Tagalog words come through as heard
+    r.continuous = true;
+    r.interimResults = true;
+    const before = text.trim() ? `${text.trim()} ` : "";
+    r.onresult = (e) => setText(before + [...e.results].map((x) => x[0].transcript).join(""));
+    r.onerror = (e) => e.error !== "no-speech" && e.error !== "aborted" && setError(e.error === "not-allowed" ? "Allow the microphone for this site to talk to Mons." : `Dictation stopped: ${e.error}`);
+    r.onend = () => ((rec.current = null), setListening(false));
+    r.start();
+    rec.current = r;
+    setListening(true);
+  }
+  useEffect(() => () => rec.current?.abort(), []);
 
   // dropped, pasted or picked: the ones she can read, up to five
   function add(list) {
@@ -251,11 +283,26 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
     end.current?.scrollIntoView({ block: "end" });
   }, [msgs?.length, busy]);
 
+  // a Word draft in the Word-like preview (it never goes to an outside viewer); PDFs, photos and
+  // CSVs in the full-screen viewer; anything else in a new tab
+  async function open(f) {
+    if (isWord(f)) return setPreview(f);
+    if (isDesign(f)) return setDesign(f);
+    try {
+      if (!inApp(f)) return await openFile(f);
+      const { signedUrl } = await run(supabase.storage.from(UPLOADS).createSignedUrl(f.path, 300));
+      setViewing({ file: f, url: signedUrl });
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
   async function send(e, said = text) {
     e?.preventDefault();
     const body = said.trim();
     const sending = said === text ? files : []; // a starter button sends just its words
     if ((!body && !sending.length) || busy) return;
+    rec.current?.abort(); // a late result would refill the box after it's cleared
     setBusy(true);
     setError("");
     setText("");
@@ -310,6 +357,8 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
       className={`${card} relative flex flex-col overflow-hidden ${panel ? "h-full" : "h-[calc(100dvh-var(--tabbar-h)-env(safe-area-inset-top)-env(safe-area-inset-bottom)-7.5rem)] min-h-[26rem] md:h-[calc(100dvh-5rem)]"}`}
     >
       {preview && <DocPreview file={preview} onClose={() => setPreview(null)} />}
+      {design && <DesignView file={design} onClose={() => setDesign(null)} />}
+      {viewing && <Viewer file={{ file_name: viewing.file.name }} url={viewing.url} onClose={() => setViewing(null)} />}
       {drag && (
         <div className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-xl border-2 border-dashed border-gold bg-surface/90 text-sm text-fg" aria-hidden>
           <span className="flex items-center gap-2">
@@ -358,19 +407,22 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
                   {m.attachments?.length > 0 && (
                     <ul className="mt-1.5 space-y-1 text-xs" aria-label="Files">
                       {m.attachments.map((f) => (
-                        <li key={f.path}>
+                        <li key={f.path} className="flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => (isWord(f) ? setPreview(f) : openFile(f).catch((e) => setError(e.message)))}
+                            onClick={() => open(f)}
                             className={
-                              isWord(f)
-                                ? "press flex max-w-full items-center gap-2 rounded-lg border border-line bg-bg px-2.5 py-2 text-left text-sm font-medium text-fg hover:border-muted/50"
-                                : "flex max-w-full items-center gap-1.5 text-left underline-offset-2 hover:underline"
+                              inApp(f)
+                                ? "press flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-bg px-2.5 py-2 text-left text-sm font-medium text-fg hover:border-muted/50"
+                                : "flex min-w-0 items-center gap-1.5 text-left underline-offset-2 hover:underline"
                             }
                           >
-                            {isWord(f) ? <FileText className="size-4 shrink-0 text-gold-ink" aria-hidden /> : <Paperclip className="size-3 shrink-0" aria-hidden />}
+                            {inApp(f) ? <FileText className="size-4 shrink-0 text-gold-ink" aria-hidden /> : <Paperclip className="size-3 shrink-0" aria-hidden />}
                             <span className="truncate">{f.name}</span>
-                            {isWord(f) && <span className="ml-auto shrink-0 text-xs font-normal text-muted">Preview</span>}
+                            {inApp(f) && <span className="ml-auto shrink-0 text-xs font-normal text-muted">Open</span>}
+                          </button>
+                          <button type="button" onClick={() => download(f).catch((e) => setError(e.message))} className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg" aria-label={`Download ${f.name}`}>
+                            <Download className="size-4" aria-hidden />
                           </button>
                         </li>
                       ))}
@@ -452,6 +504,11 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
           <button type="button" className={btnGhost} onClick={() => picker.current.click()} disabled={busy || files.length >= MAX_FILES} aria-label="Attach files">
             <Paperclip className="size-4" aria-hidden />
           </button>
+          {Speech && (
+            <button type="button" className={`${btnGhost} ${listening ? "text-danger motion-safe:animate-pulse" : ""}`} onClick={listen} disabled={busy} aria-pressed={listening} aria-label={listening ? "Stop dictating" : "Dictate"}>
+              <Mic className="size-4" aria-hidden />
+            </button>
+          )}
           <label className="flex-1">
             <span className="sr-only">Message Mons</span>
             <textarea

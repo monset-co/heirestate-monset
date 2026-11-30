@@ -87,7 +87,8 @@ def main():
         for c in chunks:
             for rel, to in c["links"]:
                 out.append(
-                    f"insert into knowledge_links (from_chunk, to_chunk, relation) select a.id, b.id, {lit(rel)} from knowledge_chunks a, knowledge_chunks b where a.heading = {lit(c['heading'])} and b.heading = {lit(to)} on conflict do nothing;"
+                    # no table aliases: Supabase's SQL editor refused them ('relation "a" does not exist')
+                    f"insert into knowledge_links (from_chunk, to_chunk, relation) values ((select id from knowledge_chunks where heading = {lit(c['heading'])}), (select id from knowledge_chunks where heading = {lit(to)}), {lit(rel)}) on conflict do nothing;"
                 )
     out.append("commit;")
     print("\n".join(out))

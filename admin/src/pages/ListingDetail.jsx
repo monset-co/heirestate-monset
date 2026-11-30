@@ -2,13 +2,15 @@ import { ChevronLeft, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
-import { Skeleton } from "../motion";
 import { Badge, ErrorNote, ShareButton, Tabs, btnGhost } from "../ui";
 import { TYPES, price } from "../../../src/listings/types.js";
 import { projects } from "../../../src/projects.js";
 import ListingForm from "./ListingForm";
 import PhotosTab from "./PhotosTab";
 import Activity from "./Activity";
+import ListingCard from "../ListingCard";
+import { api } from "../api";
+import { Skeleton, toast } from "../motion";
 
 const DOMAIN = "heirestates.com";
 const TABS = ["Details", "Photos", "Activity"];
@@ -47,6 +49,17 @@ export default function ListingDetail() {
       </div>
     );
 
+  // published for the first time with no card yet: Mons designs one, kept for approval on the Photos tab
+  function saved(row) {
+    setL(row);
+    if (!row.published || l.published || row.card_key || row.card_draft) return;
+    toast("Mons is designing its website card. Approve it on the Photos tab.");
+    api("mons/card", { listing_id: row.id }).then(
+      () => run(supabase.from("listings").select("*").eq("id", row.id).single()).then(setL),
+      (e) => toast(`Mons couldn't design the card: ${e.message}`, { error: true })
+    );
+  }
+
   const live = l.published && l.status !== "hidden";
   const url = `https://${l.project ? `${l.project}.` : ""}${DOMAIN}/listings/${l.slug}`;
   return (
@@ -84,8 +97,13 @@ export default function ListingDetail() {
       </div>
 
       <div className="mt-6">
-        {tab === "Details" && <ListingForm listing={l} onSaved={setL} />}
-        {tab === "Photos" && <PhotosTab listingId={l.id} />}
+        {tab === "Details" && <ListingForm listing={l} onSaved={saved} />}
+        {tab === "Photos" && (
+          <div className="grid gap-6">
+            <ListingCard listing={l} onChange={setL} />
+            <PhotosTab listingId={l.id} />
+          </div>
+        )}
         {tab === "Activity" && <Activity entity="listings" id={l.id} also={{ entity: "listing_photos", parent: "listing_id" }} />}
       </div>
     </>

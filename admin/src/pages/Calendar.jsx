@@ -419,7 +419,7 @@ function Month({ from, cursor, today, byDay, onDay, onEvent, onMove }) {
               >
                 {Number(d.slice(8))}
               </button>
-              <ul className="grid gap-0.5">
+              <ul className="grid grid-cols-1 gap-0.5">
                 {evs.slice(0, 3).map((ev) => (
                   <li key={ev.id}>
                     <button type="button" onClick={() => onEvent(ev)} {...dragFrom(ev)} style={look(ev).style} className={`block w-full truncate rounded border-l-2 px-1.5 py-0.5 text-left text-[0.7rem] leading-tight ${look(ev).className}`}>

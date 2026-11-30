@@ -2,7 +2,7 @@
 // reaches a card or the database (mons.js term, clean)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actions, term } from "./mons.js";
+import { actions, cleanDesign, placePhotos, term } from "./mons.js";
 
 test("term keeps a search inside its PostgREST filter", () => {
   assert.equal(term("Ana Cruz"), "Ana Cruz");
@@ -61,4 +61,14 @@ test("an id that isn't a number is asked about, not sent to the database", async
   const { act } = fake();
   await refused(act.add_note({ lead_id: "Ana", text: "hi" }), /Which lead\?/);
   await refused(act.update_inventory({ id: "the studio", changes: { price: 1 } }), /Which property\?/);
+});
+
+test("a design keeps its layout but loses anything that runs, and photos are found by name", () => {
+  const html = cleanDesign('<style>.a{color:red}</style><script>alert(1)</script><img src="x" onerror="alert(1)"><a href="javascript:alert(1)">x</a><iframe src="https://e.vil"></iframe><p class="a">₱6.2M</p>');
+  assert.equal(html, '<style>.a{color:red}</style><img src="x"><a href="alert(1)">x</a><p class="a">₱6.2M</p>');
+  const find = (n) => (n === "Living room.jpg" ? { path: "u/1/Living room.jpg" } : undefined);
+  assert.deepEqual(placePhotos('<img src="photo:Living room.jpg"><div style="background:url(photo:nope.png)">', find), {
+    html: '<img src="upload:u/1/Living room.jpg"><div style="background:url()">',
+    missing: ["nope.png"],
+  });
 });

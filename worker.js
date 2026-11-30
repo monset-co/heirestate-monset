@@ -38,7 +38,7 @@ function route(req, env, ctx) {
   // the enquiry form on every site (src/listings/inquiry.js)
   if (url.pathname === "/api/inquiries") return inquiry(req, env, { url, site: order.includes(sub) ? sub : null });
   // the listings, drawn from the admin's database on every host (src/listings/serve.js)
-  if (/^\/(listings(\/|$)|photos\/|sitemap\.xml$)/.test(url.pathname))
+  if (/^\/(listings(\/|$)|photos\/|sitemap\.xml$|api\/listings$)/.test(url.pathname))
     return serve(req, env, ctx, { url, site: order.includes(sub) ? sub : null, apex, preview });
 
   const first = url.pathname.split("/")[1];

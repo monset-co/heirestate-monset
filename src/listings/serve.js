@@ -31,7 +31,7 @@ function supabase(env) {
     listing: (slug) => rpc("public_listing", { p_slug: slug }),
     // the bucket is private; its policy lets the public read a photo only while its listing is public
     async photo(key) {
-      if (!/^\d+\/[0-9a-f-]{36}\.webp$/.test(key)) return null;
+      if (!/^\d+\/[0-9a-f-]{36}\.(webp|jpg)$/.test(key)) return null; // a photo, or an approved card (.webp or .jpg)
       const r = await fetch(`${env.SUPABASE_URL}/storage/v1/object/authenticated/listing-photos/${key}`, { headers });
       return r.ok ? { body: r.body, type: r.headers.get("Content-Type") ?? "image/webp" } : null;
     },
@@ -81,6 +81,20 @@ export async function serve(req, env, ctx, { url, site, apex, preview }) {
     res = new Response(photo.body, {
       headers: { "Content-Type": photo.type, "Cache-Control": "public, max-age=604800", "X-Content-Type-Options": "nosniff" },
     });
+  } else if (path === "/api/listings") {
+    // the newest listings for the home page's carousel (src/sections/Listings.jsx), sold ones left out
+    const all = (await db.listings(site)).filter((l) => l.status !== "sold").slice(0, 12);
+    res = Response.json(
+      all.map((l) => ({
+        title: l.title,
+        location: l.location,
+        price: price(l),
+        status: l.status,
+        href: at(home(l), `/listings/${l.slug}`),
+        image: (l.card ?? l.cover) && `/photos/${l.card ?? l.cover}`, // this host's own: every host serves /photos/, and the CSP takes only self
+      })),
+      { headers: { "Cache-Control": MINUTE } }
+    );
   } else if (path === "/listings" || path === "/listings/") {
     const all = (await db.listings(site)).filter((l) => l.status !== "sold");
     const name = site ? `Units at ${projects[site].name}` : "Listings";
@@ -95,7 +109,8 @@ export async function serve(req, env, ctx, { url, site, apex, preview }) {
         home: at(site, "/"),
         listings: all,
         hrefOf: (l) => at(home(l), `/listings/${l.slug}`),
-        photoOf: (l) => l.cover && at(home(l), `/photos/${l.cover}`),
+        // the card Mons designed, once approved; otherwise the first photo
+        photoOf: (l) => (l.card ?? l.cover) && at(home(l), `/photos/${l.card ?? l.cover}`),
       }),
     });
   } else {

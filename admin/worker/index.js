@@ -300,6 +300,7 @@ export default {
       if (path === "geo" && req.method === "GET") return await geo(url.searchParams.get("q"));
       if (path === "mons" && req.method === "POST") return await mons.chat(req, env, me, req.headers.get("Authorization").replace(/^Bearer /, ""));
       if (path === "mons/confirm" && req.method === "POST") return await mons.confirm(req, env, me, req.headers.get("Authorization").replace(/^Bearer /, ""));
+      if (path === "mons/card" && req.method === "POST") return await mons.card(req, env, me, req.headers.get("Authorization").replace(/^Bearer /, ""));
       if (path === "visits" && req.method === "GET") {
         const days = [7, 30, 90].includes(Number(url.searchParams.get("days"))) ? Number(url.searchParams.get("days")) : 30;
         if (!env.CF_API_TOKEN || !env.CF_ACCOUNT_ID) return fail("Site visits aren't set up yet (CF_API_TOKEN, CF_ACCOUNT_ID)", 501);
