@@ -49,7 +49,7 @@ export default function WhatsApp() {
   const update = (row) => setThreads((l) => l.map((t) => (t.id === row.id ? { ...t, ...row } : t)));
 
   return (
-    <div className="grid h-[calc(100dvh-var(--tabbar-h)-env(safe-area-inset-top)-env(safe-area-inset-bottom)-7.5rem)] min-h-[26rem] gap-4 md:h-[calc(100dvh-5rem)] md:grid-cols-[20rem_1fr]">
+    <div className="grid h-[calc(100dvh-var(--tabbar-h)-env(safe-area-inset-top)-env(safe-area-inset-bottom)-11rem)] min-h-[26rem] gap-4 md:h-[calc(100dvh-5rem)] md:grid-cols-[20rem_1fr]">
       <section aria-label="Chats" className={`${card} flex min-h-0 flex-col overflow-hidden ${id ? "hidden md:flex" : ""}`}>
         <h1 className="border-b border-line px-4 py-3 font-display text-2xl text-ink">WhatsApp</h1>
         <ErrorNote error={error} />

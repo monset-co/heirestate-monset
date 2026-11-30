@@ -240,17 +240,26 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   const rec = useRef(null); // the dictation running, if any
   const [listening, setListening] = useState(false);
 
-  // dictate into the box, after what's already typed; tap again (or send) to stop
+  const sendNow = useRef(null); // the latest send(), for when dictation ends
+  // dictate into the box, after what's already typed; tap again to stop and send it
   function listen() {
-    if (rec.current) return rec.current.stop();
+    if (rec.current) {
+      rec.current.sendOnEnd = true; // sent once the last words are in (onend)
+      return rec.current.stop();
+    }
     const r = new Speech();
     r.lang = "en-PH"; // English with Filipino names and places; Tagalog words come through as heard
     r.continuous = true;
     r.interimResults = true;
     const before = text.trim() ? `${text.trim()} ` : "";
-    r.onresult = (e) => setText(before + [...e.results].map((x) => x[0].transcript).join(""));
+    r.said = before;
+    r.onresult = (e) => setText((r.said = before + [...e.results].map((x) => x[0].transcript).join("")));
     r.onerror = (e) => e.error !== "no-speech" && e.error !== "aborted" && setError(e.error === "not-allowed" ? "Allow the microphone for this site to talk to Mons." : `Dictation stopped: ${e.error}`);
-    r.onend = () => ((rec.current = null), setListening(false));
+    r.onend = () => {
+      rec.current = null;
+      setListening(false);
+      if (r.sendOnEnd && r.said.trim()) sendNow.current(null, r.said, true);
+    };
     r.start();
     rec.current = r;
     setListening(true);
@@ -297,10 +306,11 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
     }
   }
 
-  async function send(e, said = text) {
+  // withFiles: a starter button sends just its words; typed or dictated words go with the files
+  async function send(e, said = text, withFiles = said === text) {
     e?.preventDefault();
     const body = said.trim();
-    const sending = said === text ? files : []; // a starter button sends just its words
+    const sending = withFiles ? files : [];
     if ((!body && !sending.length) || busy) return;
     rec.current?.abort(); // a late result would refill the box after it's cleared
     setBusy(true);
@@ -326,6 +336,8 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
     }
     setBusy(false);
   }
+
+  sendNow.current = send;
 
   async function decide(id, index, ok) {
     setError("");
@@ -354,7 +366,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
         setDrag(false);
         add(e.dataTransfer.files);
       }}
-      className={`${card} relative flex flex-col overflow-hidden ${panel ? "h-full" : "h-[calc(100dvh-var(--tabbar-h)-env(safe-area-inset-top)-env(safe-area-inset-bottom)-7.5rem)] min-h-[26rem] md:h-[calc(100dvh-5rem)]"}`}
+      className={`${card} relative flex flex-col overflow-hidden ${panel ? "h-full" : "h-[calc(100dvh-var(--tabbar-h)-env(safe-area-inset-top)-env(safe-area-inset-bottom)-11rem)] min-h-[26rem] md:h-[calc(100dvh-5rem)]"}`}
     >
       {preview && <DocPreview file={preview} onClose={() => setPreview(null)} />}
       {design && <DesignView file={design} onClose={() => setDesign(null)} />}
