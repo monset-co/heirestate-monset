@@ -922,11 +922,13 @@ Lead with the best photo of the ones given, large (full-bleed or most of the car
 
 Reply with only the HTML, no explanation: one <style> block, then the markup. The outer box is already 1200×900; size and place everything in px. Photos as <img src="photo:NAME"> or url("photo:NAME") with the exact names given. No scripts, no links, nothing from the internet.`;
 
-// ponytail: a card's tokens don't count toward the month's cap (only chat messages do); count them if cards get frequent
 export async function card(req, env, me, token) {
   if (!env.GEMINI_API_KEY) return json({ error: "Mons isn't set up yet (GEMINI_API_KEY)" }, 501);
   const { listing_id, note } = await req.json().catch(() => ({}));
   const u = db(env, token);
+  // the month's cap covers cards too (mons_spend): past it, none until the 1st
+  const [used, [cap]] = await Promise.all([u.call("rpc/mons_tokens_this_month", { method: "POST", body: "{}" }), u.get("settings?select=value&key=eq.mons_monthly_tokens")]);
+  if (Number(used) >= monthlyCap(cap?.value)) return json({ error: "Mons has used this month's allowance, so she can't design cards until the 1st. An admin can raise her monthly limit in Settings." }, 429);
   const [l] = await u.get(`listings?select=id,title,type,project,location,price_min,price_max,unit_type,floor_area,status,description,listing_photos(storage_key,alt,sort)&id=eq.${Number(listing_id) || 0}`);
   if (!l) return json({ error: "That listing wasn't found" }, 404);
   const photos = listingFiles(l);
@@ -959,6 +961,8 @@ export async function card(req, env, me, token) {
     ],
     generationConfig: { maxOutputTokens: 16384, thinkingConfig: { thinkingLevel: "low" } },
   });
+  // what it cost, counted toward the month's cap whatever comes of it
+  await db(env).insert("mons_spend", { tokens: out.usageMetadata?.totalTokenCount ?? 0, what: `website card: ${l.title}`.slice(0, 200), by_email: me.email });
   const said = (out.candidates?.[0]?.content?.parts ?? []).map((x) => x.text ?? "").join("");
   const html = (said.match(/```(?:html)?\s*\n([\s\S]*?)```/)?.[1] ?? said).trim();
   if (!/<\w/.test(html)) return json({ error: "Mons didn't come back with a design. Try again" }, 502);
