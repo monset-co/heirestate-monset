@@ -59,7 +59,7 @@ export default function App() {
 
   return (
     <main>
-      <IslandNav section={section} onOpen={openProject} hidden={!ready || !!open} />
+      <IslandNav section={section} hidden={!ready || !!open} />
       <Hero ready={ready} onOpen={openProject} paused={!!open} onSection={setSection} />
       <Collection onOpen={openProject} onSection={setSection} />
       <Listings />

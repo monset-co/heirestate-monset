@@ -773,7 +773,7 @@ export const projects = {
     facts: [
       // read from the vicinity map, where the site faces Juana Osmeña Street off Mango Avenue
       ["Location", "Juana Osmeña Street, Cebu City"],
-      ["Residences", "Studio, one- and two-bedroom, and patio suites"],
+      ["Residences", "Studio to two-bedroom, and patio suites"],
       ["Unit sizes", "24 to 72 sqm, approximately"],
       ["Two-bedrooms", "19th to 24th floors"],
       ["Developer", "BE Residences"],

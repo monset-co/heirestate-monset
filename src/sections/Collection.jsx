@@ -3,14 +3,17 @@ import { animate, stagger } from "animejs";
 import { useInView } from "motion/react";
 import Reveal from "@/components/Reveal";
 import { inPlace, siteUrl } from "@/lib/links";
-import { order, projects, showcase } from "@/projects";
+import { projects, showcase, sites } from "@/projects";
 
 const GUTTER = "px-[clamp(16px,4vw,64px)]";
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const fact = (p, label) => p.facts.find(([k]) => k === label)?.[1];
+const WORDS = ["no", "one", "two", "three", "four", "five", "six"];
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
-// The collection as an index, like the contents page of a prospectus: a row to each project with
-// where it is and how many homes. The row you point at, or reach by keyboard, fills with the
+// The collection as an index, like the contents page of a prospectus: a row to each project with a
+// site of its own (the facade shows only those with a film), with where it is and how many homes.
+// The nav's Projects tab leads here. The row you point at, or reach by keyboard, fills with the
 // project's colour from the left, and choosing it carries that colour on into the project's own
 // site (links.js leave()). A few figures across the foot count up from the projects' own facts.
 // memo: the nav's section label changes as you scroll and re-renders the page around it;
@@ -26,11 +29,11 @@ export default memo(function Collection({ onOpen, onSection }) {
   }, [inView, onSection]);
 
   // homes across the towers that state them, and the windows still shuttered
-  const homes = order.map((id) => parseInt(fact(projects[id], "Residences")?.replace(/,/g, "") ?? "", 10)).filter(Boolean);
+  const homes = sites.map((id) => parseInt(fact(projects[id], "Residences")?.replace(/,/g, "") ?? "", 10)).filter(Boolean);
   const stats = [
-    [order.length, "Projects open now"],
+    [sites.length, "Projects open now"],
     [homes.reduce((a, b) => a + b, 0), `Homes across ${homes.length === 2 ? "two" : homes.length} towers`],
-    [showcase.filter((s) => s === "soon").length, "More, forthcoming"],
+    [Math.max(0, showcase.length - sites.length), "More, forthcoming"],
   ];
 
   useEffect(() => {
@@ -46,12 +49,12 @@ export default memo(function Collection({ onOpen, onSection }) {
   }, [counted]);
 
   return (
-    <section ref={root} aria-labelledby="collection-title" className="relative">
+    <section ref={root} id="collection" aria-labelledby="collection-title" className="relative scroll-mt-20">
       <div className={`mx-auto max-w-[1480px] py-[clamp(88px,14vh,160px)] ${GUTTER}`}>
         <div className="grid gap-x-20 gap-y-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:items-end">
           <Reveal>
             <p data-rise className="font-display text-[1.15rem] text-gold-ink italic">
-              Three projects, open now
+              {cap(WORDS[sites.length] ?? String(sites.length))} projects, open now
             </p>
             <h2 id="collection-title" data-split className="font-display mt-3 text-[clamp(2.8rem,6vw,5.6rem)] leading-[0.92] tracking-[-0.03em] text-ink">
               The collection
@@ -63,7 +66,7 @@ export default memo(function Collection({ onOpen, onSection }) {
         </div>
 
         <ol className="mt-12 border-t border-ink/15">
-          {order.map((id, i) => {
+          {sites.map((id, i) => {
             const p = projects[id];
             const place = fact(p, "Location");
             const homesHere = fact(p, "Residences")?.split(",")[0];
