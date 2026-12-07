@@ -742,7 +742,7 @@ export const projects = {
       "North Grove at Pristina Town is developed and managed by Cebu Landmasters, a joint venture under Cebu Homegrown Developers, Inc. Pictures are the developer's renders and showroom units; areas and terms are from its sheets and may change.",
   },
 
-  uptown: {
+  beuptown: {
     name: "BE Uptown Park",
     accent: "var(--color-uptown-mid)",
     site: true,
@@ -893,4 +893,4 @@ export const projects = {
 export const order = ["alto", "wave", "pristina"];
 // every project with a site of its own (its subdomain, build and route); BE Uptown Park joins
 // the facade (order, showcase) once it has a film to cut it from
-export const sites = [...order, "uptown"];
+export const sites = [...order, "beuptown"];
