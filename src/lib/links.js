@@ -1,4 +1,4 @@
-import { order, projects } from "../projects.js";
+import { sites as order, projects } from "../projects.js";
 
 // Read by the page (import.meta.env) and by the build in Node (process.env).
 const env = import.meta.env ?? process.env;

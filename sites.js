@@ -3,7 +3,7 @@
 // canonical, Open Graph, JSON-LD), crawlable text in the HTML before React takes over, its own
 // robots.txt and sitemap.xml, and, for a project, only that project's media.
 import { readdirSync, readFileSync } from "node:fs";
-import { order, projects } from "./src/projects.js";
+import { order, projects, sites as siteIds } from "./src/projects.js";
 import { ARRIVE, DOMAIN, HOUSE, devPort, siteUrl } from "./src/lib/links.js";
 import { BRAND, agentOf, amenitiesOf, fact, faqFor, fullName, pageText, unitTypes } from "./src/lib/seo.js";
 
@@ -201,7 +201,7 @@ export default function sites() {
   return {
     name: "heir-sites",
     config(_, { mode }) {
-      site = order.includes(mode) ? mode : "main";
+      site = siteIds.includes(mode) ? mode : "main";
       return {
         define: { __SITE__: JSON.stringify(site) },
         build: { outDir: `dist/${site}`, emptyOutDir: true, copyPublicDir: site === "main" },
@@ -257,9 +257,9 @@ export default function sites() {
       const { url } = page(site);
       const emit = (fileName, source) => this.emitFile({ type: "asset", fileName, source });
       // on one shared address (no domain yet) the collection's sitemap lists every project's page too
-      const urls = site === "main" && !DOMAIN ? [url, ...order.map(urlOf)] : [url];
+      const urls = site === "main" && !DOMAIN ? [url, ...siteIds.map(urlOf)] : [url];
       // the collection's robots.txt also names each project's sitemap, so finding the house finds every subdomain
-      const maps = site === "main" && DOMAIN ? [url, ...order.map(urlOf)] : [url];
+      const maps = site === "main" && DOMAIN ? [url, ...siteIds.map(urlOf)] : [url];
       emit("robots.txt", `User-agent: *\nAllow: /\n\n${maps.map((u) => `Sitemap: ${u}sitemap.xml`).join("\n")}\n`);
       // each address with the day it was built and the pictures on it (Google's image sitemap extension)
       const pics = (u) => (u === url ? page(site).images : []).map((i) => `<image:image><image:loc>${i}</image:loc></image:image>`).join("");

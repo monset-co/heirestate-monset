@@ -4,7 +4,7 @@
 // /wave/ on a single address and on wave.<domain> (worker.js routes by host name).
 import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { build } from "vite";
-import { order } from "./src/projects.js";
+import { sites as order } from "./src/projects.js";
 
 // worker.js only sees the paths wrangler.jsonc sends it; a project missing there could be reached
 // at a second address (<domain>/<id>/) instead of only on its own subdomain

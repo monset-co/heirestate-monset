@@ -3,7 +3,7 @@
 // any other host (<domain>/wave/, alto.<domain>/wave/) goes to its own subdomain for good, so each
 // page has one address. Only these paths reach the worker (run_worker_first in wrangler.jsonc,
 // which build.js checks lists every project); everything else is served straight from dist/all.
-import { order } from "./src/projects.js";
+import { sites as order } from "./src/projects.js";
 import { serve } from "./src/listings/serve.js";
 import { inquiry } from "./src/listings/inquiry.js";
 

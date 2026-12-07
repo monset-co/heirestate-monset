@@ -154,8 +154,8 @@ function Unit({ unit, name, tour, onTour, onBook }) {
           <div role="group" aria-label="Show" className="inline-flex rounded-full border border-ink/15 p-1">
             {[
               ["plans", unit.planTab ?? "Floor plans"],
-              ["photos", `Photographs (${unit.photos.length})`],
-            ].map(([k, label]) => (
+              unit.photos.length > 0 && ["photos", `Photographs (${unit.photos.length})`],
+            ].filter(Boolean).map(([k, label]) => (
               <button
                 key={k}
                 type="button"

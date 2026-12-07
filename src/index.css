@@ -62,6 +62,17 @@
   --color-unit-sage: #bcc8b1;
   --color-unit-rose: #d9b6a9;
   --color-unit-sea: #89ae9f;
+  /* BE Uptown Park's sheets: the navy of their footer band and vicinity map, the blush rule above
+     it, and the pale blue-grey of the tree printed on every plan. Blush is for dark grounds; on
+     paper its text cut is the deep terracotta (6:1) */
+  --color-uptown: #1f3246;
+  --color-uptown-raised: #2a405a;
+  --color-uptown-mid: #34506b;
+  --color-blush: #e3b29d;
+  --color-blush-light: #f2d6c9;
+  --color-blush-ink: #8a4e38;
+  --color-uptown-paper: #f4f5f4;
+  --color-uptown-stone: #e1e7ea;
 }
 
 html {

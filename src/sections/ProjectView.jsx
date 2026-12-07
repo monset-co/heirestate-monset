@@ -14,6 +14,7 @@ import Partnership from "@/sections/Partnership";
 import Profile from "@/sections/Profile";
 import Residences from "@/sections/Residences";
 import Spaces from "@/sections/Spaces";
+import StillHero from "@/sections/StillHero";
 import Terms from "@/sections/Terms";
 import TourPlayer from "@/sections/TourPlayer";
 import { order, projects } from "@/projects";
@@ -237,6 +238,9 @@ function Project({ id, onClose, onGo, opened, heading: Title = "h2" }) {
         </FilmHero>
       ) : (
         <>
+          {!p.film ? (
+            <StillHero p={p} Title={Title} t0={t0} onBook={p.agent && (() => book())} />
+          ) : (
           <section className="relative h-svh overflow-hidden">
             <motion.video
               src={film(p.hero)}
@@ -301,7 +305,8 @@ function Project({ id, onClose, onGo, opened, heading: Title = "h2" }) {
               </motion.button>
             </div>
           </section>
-    
+          )}
+
           <section className={`mx-auto grid max-w-[1440px] gap-14 py-[clamp(88px,16vh,180px)] md:grid-cols-[1.35fr_1fr] md:gap-20 ${GUTTER}`}>
             <Rise className="font-display max-w-[32ch] text-[clamp(1.45rem,2.5vw,2.35rem)] leading-[1.28] text-ink">
               {p.statement}
@@ -316,7 +321,7 @@ function Project({ id, onClose, onGo, opened, heading: Title = "h2" }) {
       {p.residences && <Residences units={p.residences} name={p.name} features={p.unitFeatures} tours={p.tours?.map((t) => t.id)} onTour={setTour} onBook={book} />}
       {p.terms && <Terms terms={p.terms} onBook={p.agent && book} />}
       {p.nearby && <Nearby places={p.nearby} name={p.name} line={p.locationLine} onBook={p.agent && (() => book())} />}
-      {!p.intro && <Film ref={film} src={p.film} name={p.name} />}
+      {!p.intro && p.film && <Film ref={film} src={p.film} name={p.name} />}
       <Faq id={id} name={p.name} />
       {p.agent && <Enquiry agent={p.agent} name={p.name} units={p.residences} developer={p.disclaimer} ask={ask} motif={p.motif} />}
       {p.agent && <BookBar onBook={book} phone={p.agent.phones[0]} hidden={!!tour || filming} />}

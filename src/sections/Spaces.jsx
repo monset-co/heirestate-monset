@@ -102,7 +102,7 @@ function Story({ items, name, intro, place, motif }) {
           <article key={s.src} ref={card(i + 1)} data-bg={i} className={`flex min-h-svh items-end pb-[14svh] md:items-center md:pb-0 ${GUTTER}`}>
             <Reveal className="max-w-[34rem]">
               <p data-rise className="font-display text-[1.1rem] text-champagne italic">
-                {s.arrival ? ["Arrival", s.area].filter(Boolean).join(", ") : (s.area ?? place ?? "Arrival")}
+                {s.label ?? (s.arrival ? ["Arrival", s.area].filter(Boolean).join(", ") : (s.area ?? place ?? "Arrival"))}
               </p>
               <h4 data-split className="font-display mt-3 text-[clamp(2.6rem,6vw,5.6rem)] leading-[0.95] tracking-[-0.02em]">
                 {s.name}

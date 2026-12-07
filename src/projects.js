@@ -741,6 +741,156 @@ export const projects = {
     disclaimer:
       "North Grove at Pristina Town is developed and managed by Cebu Landmasters, a joint venture under Cebu Homegrown Developers, Inc. Pictures are the developer's renders and showroom units; areas and terms are from its sheets and may change.",
   },
+
+  uptown: {
+    name: "BE Uptown Park",
+    accent: "var(--color-uptown-mid)",
+    site: true,
+    // its sheets' navy band and blush rule on white paper, the tree's blue-grey for stone
+    theme: {
+      "--color-navy-deep": "var(--color-uptown)",
+      "--color-navy": "var(--color-uptown-raised)",
+      "--color-champagne": "var(--color-blush-light)",
+      "--color-gold": "var(--color-blush)",
+      "--color-gold-ink": "var(--color-blush-ink)",
+      "--color-paper": "var(--color-uptown-paper)",
+      "--color-stone": "var(--color-uptown-stone)",
+      "--color-plan": "#ffffff",
+      "--color-ink": "var(--color-uptown)",
+    },
+    // the tree on its plan sheets and the steel branches over its amenities (Branches, Edge)
+    motif: "branches",
+    // no film yet: the page opens on the facade render (StillHero), and the collection's facade,
+    // cut from each project's film, leaves it out until one comes (see sites below)
+    hero: `${P}/uptown-hero`,
+    // From resources/BE Uptown: the plan sheets (58 to 69), the renders and the vicinity map.
+    // Lines marked "ours" are descriptive, written from the renders and plans.
+    kicker: "The next coveted address",
+    tagline: "Built with intention. Designed for what's next.",
+    // the vicinity map's own words
+    statement:
+      "BE Uptown Park rises from its history, not to replace it, but to refine it: a vertical address shaped by heritage, driven by purpose, and grounded in sustainability.",
+    facts: [
+      // read from the vicinity map, where the site faces Juana Osmeña Street off Mango Avenue
+      ["Location", "Juana Osmeña Street, Cebu City"],
+      ["Residences", "Studio, one- and two-bedroom, and patio suites"],
+      ["Unit sizes", "24 to 72 sqm, approximately"],
+      ["Two-bedrooms", "19th to 24th floors"],
+      ["Developer", "BE Residences"],
+    ],
+    seo: {
+      title: "BE Uptown Park, Cebu City: Studio to Two-Bedroom Condos | Heir Estates",
+      description:
+        "BE Uptown Park by BE Residences, off Mango Avenue near Fuente Osmeña, Cebu City: studio, one- and two-bedroom and patio suites, 24 to 72 sqm.",
+    },
+    // the renders, from the street to the crown; labels and notes are ours
+    spacesIntro: "From the street to the crown of the tower, the places shared by everyone who lives here.",
+    amenities: ["Lifestyle Center", "Escalade", "Ripple Cove", "The Veranda", "Sky Villa"],
+    spaces: [
+      { src: `${P}/uptown-lifestyle.webp`, name: "Lifestyle Center", label: "Shops and cafés", note: "A retail hall under a ceiling of carved leaves, with a café bar below and open galleries above." },
+      { src: `${P}/uptown-escalade.webp`, name: "Escalade", label: "Garden steps", note: "Garden steps beneath a canopy of steel branches, a living wall beside them and places to sit along the way." },
+      { src: `${P}/uptown-ripple.webp`, name: "Ripple Cove", label: "The pool", note: "A pool under the residences, with a timber deck, lawns and a children's play area beyond." },
+      { src: `${P}/uptown-veranda.webp`, name: "The Veranda", label: "Residents' lounge", note: "A residents' lounge of low sofas and a wall of books, opening onto the garden." },
+      { src: `${P}/uptown-skyvilla.webp`, name: "Sky Villa", label: "The crown", note: "The crown of the tower, wrapped in screens of carved leaves, with the city and the hills all around." },
+    ],
+    // every type with its plan sheets; renders are the developer's. about is ours, read from the plans.
+    residences: [
+      {
+        id: "studio",
+        name: "Studio suite",
+        size: [2400, 1847],
+        render: `${P}/uptown-studio.webp`,
+        about: "Bed, kitchen and a toilet and bath in one room of about 24 sqm. The deluxe corner unit adds a dining table by the windows.",
+        planTab: "Plan sheets",
+        planSize: [1600, 900],
+        plans: [
+          ["City view, Mango Avenue", `${P}/uptown-sheet-58.webp`, 24, []],
+          ["Amenity and hotel view", `${P}/uptown-sheet-59.webp`, 24, []],
+          ["Deluxe, unit 30, corner", `${P}/uptown-sheet-60.webp`, 31.94, []],
+        ],
+        photos: [{ src: `${P}/uptown-studio.webp`, caption: "Studio suite, artist's perspective" }],
+      },
+      {
+        id: "1br",
+        name: "One-bedroom deluxe",
+        size: [2400, 1847],
+        render: `${P}/uptown-1br-kitchen.webp`,
+        about: "A bedroom of its own beside the living and dining room, a kitchen with a breakfast counter, and a toilet and bath. Both layouts are corner units.",
+        planTab: "Plan sheets",
+        planSize: [1600, 900],
+        plans: [
+          ["Unit 01, amenity and hotel view", `${P}/uptown-sheet-61.webp`, 47.55, []],
+          ["Unit 28, city view, east", `${P}/uptown-sheet-62.webp`, 48.45, []],
+        ],
+        photos: [{ src: `${P}/uptown-1br-kitchen.webp`, caption: "Living, dining and kitchen, artist's perspective" }],
+      },
+      {
+        id: "2br",
+        name: "Two-bedroom",
+        size: [2400, 1350],
+        render: `${P}/uptown-2br-living.webp`,
+        about: "A master bedroom and a second bedroom, each with its own toilet and bath, either side of the living, dining and kitchen. The 72 sqm layouts add a walk-in closet.",
+        planTab: "Plan sheets",
+        planSize: [1600, 900],
+        plans: [
+          ["Unit 18, 23rd to 24th floor", `${P}/uptown-sheet-66.webp`, 60, []],
+          ["Unit 11, 23rd to 24th floor", `${P}/uptown-sheet-64.webp`, 60.6, []],
+          ["Unit 12, 23rd to 24th floor", `${P}/uptown-sheet-65.webp`, 72, []],
+          ["Unit 26, 19th to 22nd floor, corner", `${P}/uptown-sheet-63.webp`, 72, []],
+        ],
+        photos: [{ src: `${P}/uptown-2br-living.webp`, caption: "Living room, artist's perspective" }],
+      },
+      {
+        id: "patio",
+        name: "Patio suite",
+        about: "A suite that opens onto a balcony of its own: a 32 sqm studio, a corner studio facing east, or a one-bedroom of 63.55 sqm.",
+        planTab: "Plan sheets",
+        planSize: [1600, 900],
+        plans: [
+          ["Studio", `${P}/uptown-sheet-68.webp`, 32, ["Balcony"]],
+          ["Corner studio, east", `${P}/uptown-sheet-67.webp`, 49.24, ["Balcony"]],
+          ["One-bedroom", `${P}/uptown-sheet-69.webp`, 63.55, ["Balcony"]],
+        ],
+        photos: [],
+      },
+    ],
+    // the vicinity map's places and distances, in km; ours only to group them
+    locationLine: "In Cebu City's uptown, between Fuente Osmeña Circle and the Capitol, with Mango Avenue at the corner.",
+    nearby: [
+      ["St. Theresa's College", 0.03, "Schools"],
+      ["Velez College", 0.35, "Schools"],
+      ["Sacred Heart School, Hijas de Jesus", 0.5, "Schools"],
+      ["Cebu Institute of Medicine", 0.6, "Schools"],
+      ["Cebu Velez General Hospital", 0.35, "Healthcare"],
+      ["Cebu Doctors' University Hospital", 0.53, "Healthcare"],
+      ["Chong Hua Hospital", 0.65, "Healthcare"],
+      ["Vicente Sotto Medical Center", 0.65, "Healthcare"],
+      ["Century Plaza", 0.12, "Shopping"],
+      ["Base Line Center", 0.13, "Shopping"],
+      ["National Bookstore", 0.16, "Shopping"],
+      ["Mango Plaza", 0.2, "Shopping"],
+      ["Raintree Mall", 0.26, "Shopping"],
+      ["One Mango", 0.35, "Shopping"],
+      ["Robinsons Fuente", 0.4, "Shopping"],
+      ["Puregold Mango", 0.55, "Shopping"],
+      ["Escario Central", 0.7, "Shopping"],
+      ["Capitol Square", 0.7, "Shopping"],
+      ["Axis Entertainment Centre", 0.95, "Shopping"],
+      ["Fuente Osmeña Circle", 0.4, "Heritage and faith"],
+      ["Redemptorist Church", 0.4, "Heritage and faith"],
+      ["Iglesia ni Cristo", 0.65, "Heritage and faith"],
+      ["Our Lady of the Sacred Heart Parish", 0.95, "Heritage and faith"],
+      ["Cebu Provincial Capitol", 1, "Heritage and faith"],
+    ],
+    // the same licensed agents as the other three, confirmed by the user
+    agent: LARANJO,
+    disclaimer:
+      "BE Residences develops its properties according to plans and specifications, and may alter specifications to best serve the interest of the customer. Pictures are artist's perspectives; areas are approximate, from the developer's plan sheets.",
+  },
 };
 
+// the projects on the collection's facade, in its order: each is cut from the project's film
 export const order = ["alto", "wave", "pristina"];
+// every project with a site of its own (its subdomain, build and route); BE Uptown Park joins
+// the facade (order, showcase) once it has a film to cut it from
+export const sites = [...order, "uptown"];
