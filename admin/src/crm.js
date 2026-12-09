@@ -1,8 +1,8 @@
 // The CRM's words: a lead's stages in order, and the sites inquiries come from.
 import { order, projects } from "../../src/projects.js";
 
-export const STAGES = { new: "New", contacted: "Contacted", viewing: "Viewing", reserved: "Reserved", closed: "Closed", lost: "Lost" };
-export const OPEN = ["new", "contacted", "viewing", "reserved"];
+export const STAGES = { new: "New", contacted: "Contacted", viewing: "Viewing", negotiation: "Negotiation", reserved: "Reserved", closed: "Closed", lost: "Lost" };
+export const OPEN = ["new", "contacted", "viewing", "negotiation", "reserved"];
 // where a lead came from: a site's form, or (added by hand) one of SOURCES
 export const SOURCES = { whatsapp: "WhatsApp", rph: "Rent.ph", fh: "Filipino Homes", facebook: "Facebook", referral: "Referral", "walk-in": "Walk-in", other: "Other" };
 export const SITES = { main: "heirestates.com", ...Object.fromEntries(order.map((id) => [id, projects[id].name])), ...SOURCES };

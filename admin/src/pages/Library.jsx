@@ -2,17 +2,27 @@
 // shelf. Drop files anywhere on the page, or on the bin (which also opens the file picker when
 // clicked or tapped), and open them here: PDFs in the reader, or
 // presented full screen; CSVs as a table; Excel, Word and PowerPoint in Microsoft's viewer.
-import { ArrowDownToLine, Download, Pencil, Play, Search, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Download, Folder, Pencil, Play, Search, Tag, Trash2 } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
 import { Live, LiveLi, SkeletonRows, toast } from "../motion";
-import { Empty, ErrorNote, PageHeader, Select, ask, btnGhost, card, input } from "../ui";
+import { Empty, ErrorNote, Modal, PageHeader, Select, ask, btn, btnGhost, card, input } from "../ui";
 import { ago } from "../crm";
+import { TAG_GROUPS } from "../doctags";
 import { ICON, Viewer, kindOf, size } from "./FilesTab";
 
-const BUCKET = "library";
+export const BUCKET = "library";
 const MAX_MB = 1024;
+// a file with the property it's filed under, if any
+// (named, not *: a file's words, for search, can run to 300,000 characters)
+export const WITH_PROPERTY = "id, shelf, file_path, file_name, size, uploaded_by, created_at, tags, inventory_id, listing_id, inventory(id, type, building, location), listings(id, title)";
+export const propertyOf = (f) =>
+  f.inventory
+    ? { key: `i${f.inventory.id}`, name: [f.inventory.type, f.inventory.building ?? f.inventory.location].filter(Boolean).join(", ") || `Property #${f.inventory.id}`, to: `/inventory?open=${f.inventory.id}` }
+    : f.listings
+      ? { key: `l${f.listings.id}`, name: f.listings.title, to: `/listings/${f.listings.id}` }
+      : null;
 const SHELVES = {
   documents: {
     title: "Documents",
@@ -26,6 +36,8 @@ const SHELVES = {
     types: ["pdf", "pptx"],
     say: "PDF and PowerPoint",
   },
+  // each property's own photos: no page of their own, they're on the property (PropertyFiles.jsx)
+  photos: { title: "Photos", types: ["webp", "jpg", "jpeg", "png"], say: "photos" },
 };
 // the bucket's types (supabase/migrations), by extension: Windows sends a CSV as an Excel file
 const MIME = {
@@ -59,7 +71,83 @@ const SORTS = {
 };
 // a name as it's searched: "Price_List-2026.pdf" finds "price list 2026"
 const words = (s) => s.toLowerCase().replace(/[_\-.]+/g, " ");
-const signed = async (f, secs = 300) => (await run(supabase.storage.from(BUCKET).createSignedUrl(f.file_path, secs))).signedUrl;
+export const signed = async (f, secs = 300) => (await run(supabase.storage.from(BUCKET).createSignedUrl(f.file_path, secs))).signedUrl;
+
+/** Stores one file on a shelf, filed under a property if `link` says ({ inventory_id } or { listing_id }); the row comes back. */
+export async function addToLibrary(shelf, file, link = {}, name = file.name) {
+  const s = SHELVES[shelf];
+  const e = ext(name);
+  if (!s.types.includes(e)) throw new Error(`${name}: ${s.title} takes ${s.say} files`);
+  if (file.size > MAX_MB * 1048576) throw new Error(`${name}: files must be 1 GB or smaller`);
+  const folder = link.inventory_id ? `${link.inventory_id}/` : link.listing_id ? `l${link.listing_id}/` : "";
+  const path = `${shelf}/${folder}${crypto.randomUUID()}-${name.replace(/[^\w.-]+/g, "_").slice(-120)}`;
+  await run(supabase.storage.from(BUCKET).upload(path, file, { contentType: MIME[e] }));
+  try {
+    return await run(supabase.from("library_files").insert({ shelf, file_path: path, file_name: name.slice(0, 200), size: file.size, ...link }).select(WITH_PROPERTY).single());
+  } catch (err) {
+    await supabase.storage.from(BUCKET).remove([path]); // no file without its row
+    throw err;
+  }
+}
+
+// Tag a file and file it under a property or listing. The properties are typed into a native
+// list, so any of hundreds can be found by a word of its name.
+export function FileIt({ file, onSaved }) {
+  const [tags, setTags] = useState(file.tags ?? []);
+  const p = propertyOf(file);
+  const [where, setWhere] = useState(p ? `${p.key.startsWith("i") ? "Property" : "Listing"} #${p.key.slice(1)} · ${p.name}` : "");
+  const [places, setPlaces] = useState([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    Promise.all([
+      run(supabase.from("inventory").select("id, type, building, location").order("updated_at", { ascending: false }).limit(3000)),
+      run(supabase.from("listings").select("id, title").order("updated_at", { ascending: false }).limit(1000)),
+    ]).then(
+      ([inv, lis]) => setPlaces([...inv.map((r) => `Property #${r.id} · ${[r.type, r.building ?? r.location].filter(Boolean).join(", ")}`), ...lis.map((l) => `Listing #${l.id} · ${l.title}`)]),
+      (e) => setError(e.message)
+    );
+  }, []);
+  async function save(e) {
+    e.preventDefault();
+    const m = where.trim() && where.match(/^(Property|Listing) #(\d+)/);
+    if (where.trim() && !m) return setError("Pick the property from the list as it's shown, or clear the box");
+    setBusy(true);
+    try {
+      const link = { inventory_id: m?.[1] === "Property" ? Number(m[2]) : null, listing_id: m?.[1] === "Listing" ? Number(m[2]) : null };
+      onSaved(await run(supabase.from("library_files").update({ tags, ...link }).eq("id", file.id).select(WITH_PROPERTY).single()));
+      toast("Filed");
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+  const toggle = (t) => setTags((ts) => (ts.includes(t) ? ts.filter((x) => x !== t) : [...ts, t].slice(0, 12)));
+  return (
+    <form onSubmit={save} className="grid gap-4 text-sm">
+      <p className="truncate text-muted">{file.file_name}</p>
+      <label className="grid gap-1.5">
+        <span className="label text-ink">Property or listing</span>
+        <input list="library-places" value={where} onChange={(e) => setWhere(e.target.value)} placeholder="Type a building, unit or listing…" className={input} />
+        <datalist id="library-places">{places.map((x) => <option key={x} value={x} />)}</datalist>
+      </label>
+      {TAG_GROUPS.map(([group, ts]) => (
+        <fieldset key={group} className="grid gap-1.5">
+          <legend className="label mb-1.5 text-ink">{group}</legend>
+          <div className="flex flex-wrap gap-1.5">
+            {ts.map((t) => (
+              <button key={t} type="button" aria-pressed={tags.includes(t)} onClick={() => toggle(t)} className={`press rounded-full border px-2.5 py-1 text-xs font-medium ${tags.includes(t) ? "border-navy bg-navy text-cream" : "border-line bg-surface text-fg hover:border-muted/50"}`}>
+                {t}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      ))}
+      <ErrorNote error={error} />
+      <button type="submit" className={btn} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+    </form>
+  );
+}
 
 export default function Library({ shelf }) {
   const s = SHELVES[shelf];
@@ -71,18 +159,21 @@ export default function Library({ shelf }) {
   const q = params.get("q") ?? "";
   const kind = params.get("kind") ?? "";
   const by = params.get("by") ?? "";
+  const tag = params.get("tag") ?? "";
+  const grouped = params.get("group") === "property";
   const sort = SORTS[params.get("sort")] ? params.get("sort") : "new";
   const setParam = (k, v) => setParams((p) => (v ? p.set(k, v) : p.delete(k), p), { replace: true });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(null); // { at, of } while uploading
   const [over, setOver] = useState(false);
   const [open, setOpen] = useState(null); // { file, url, present }
+  const [filing, setFiling] = useState(null); // the file being tagged and filed
   const picker = useRef(null);
 
   useEffect(() => {
     setFiles(null);
     let live = true; // switching shelves fast: the old shelf's answer is dropped
-    run(supabase.from("library_files").select("*").eq("shelf", shelf).order("created_at", { ascending: false })).then((r) => live && setFiles(r), (e) => live && setError(e.message));
+    run(supabase.from("library_files").select(WITH_PROPERTY).eq("shelf", shelf).order("created_at", { ascending: false })).then((r) => live && setFiles(r), (e) => live && setError(e.message));
     return () => (live = false);
   }, [shelf]);
 
@@ -108,19 +199,9 @@ export default function Library({ shelf }) {
     for (const [i, file] of files.entries()) {
       setBusy({ at: i, of: files.length });
       try {
-        const e = ext(file.name);
-        if (!s.types.includes(e)) throw new Error(`${file.name}: ${s.title} takes ${s.say} files`);
-        if (file.size > MAX_MB * 1048576) throw new Error(`${file.name}: files must be 1 GB or smaller`);
-        const path = `${shelf}/${crypto.randomUUID()}-${file.name.replace(/[^\w.-]+/g, "_").slice(-120)}`;
-        await run(supabase.storage.from(BUCKET).upload(path, file, { contentType: MIME[e] }));
-        try {
-          const row = await run(supabase.from("library_files").insert({ shelf, file_path: path, file_name: file.name.slice(0, 200), size: file.size }).select().single());
-          setFiles((fs) => [row, ...(fs ?? [])]);
-          done++;
-        } catch (err) {
-          await supabase.storage.from(BUCKET).remove([path]); // no file without its row
-          throw err;
-        }
+        const row = await addToLibrary(shelf, file);
+        setFiles((fs) => [row, ...(fs ?? [])]);
+        done++;
       } catch (err) {
         failed.push(err.message);
       }
@@ -159,7 +240,7 @@ export default function Library({ shelf }) {
     if (!typed) return;
     const name = (typed.toLowerCase().endsWith(end.toLowerCase()) ? typed : `${typed}${end}`).slice(0, 200);
     try {
-      const row = await run(supabase.from("library_files").update({ file_name: name }).eq("id", f.id).select().single());
+      const row = await run(supabase.from("library_files").update({ file_name: name }).eq("id", f.id).select(WITH_PROPERTY).single());
       setFiles((fs) => fs.map((x) => (x.id === f.id ? row : x)));
     } catch (err) {
       setError(err.message);
@@ -180,17 +261,90 @@ export default function Library({ shelf }) {
   }
 
   const typed = useDeferredValue(q);
+  // what the files say: ids that match the search inside, each with the words around the match
+  const [inside, setInside] = useState(null);
+  useEffect(() => {
+    if (typed.trim().length < 3) return setInside(null);
+    let live = true;
+    const t = setTimeout(() => run(supabase.rpc("search_library", { q: typed })).then((r) => live && setInside(new Map(r.map((x) => [x.id, x.snippet]))), () => {}), 250);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [typed]);
   const kinds = useMemo(() => KINDS.map(([k]) => [k, (files ?? []).filter((f) => kindName(f.file_name) === k).length]).filter(([, n]) => n), [files]);
   const people = useMemo(() => [...new Set((files ?? []).map((f) => f.uploaded_by).filter(Boolean))].sort(), [files]);
+  const tagsHere = useMemo(() => [...new Set((files ?? []).flatMap((f) => f.tags ?? []))].sort(), [files]);
   const shown = useMemo(() => {
     if (!files) return null;
     const want = words(typed).split(/\s+/).filter(Boolean);
+    // a search finds a file by its name, its tags or the property it's filed under
+    const text = (f) => words([f.file_name, ...(f.tags ?? []), propertyOf(f)?.name ?? ""].join(" "));
     return files
-      .filter((f) => (!kind || kindName(f.file_name) === kind) && (!by || f.uploaded_by === by) && want.every((w) => words(f.file_name).includes(w)))
+      .filter((f) => (!kind || kindName(f.file_name) === kind) && (!by || f.uploaded_by === by) && (!tag || f.tags?.includes(tag)) && (want.every((w) => text(f).includes(w)) || inside?.has(f.id)))
       .sort(SORTS[sort][1]);
-  }, [files, typed, kind, by, sort]);
-  const filtering = !!(q || kind || by);
+  }, [files, typed, kind, by, tag, sort, inside]);
+  // grouped: a folder for each property with more than one file; the rest stay loose below
+  const folders = useMemo(() => {
+    if (!grouped || !shown) return [];
+    const groups = Map.groupBy(shown.filter(propertyOf), (f) => propertyOf(f).key);
+    return [...groups.values()].filter((fs) => fs.length > 1).map((fs) => ({ ...propertyOf(fs[0]), files: fs })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [grouped, shown]);
+  const inFolder = new Set(folders.flatMap((d) => d.files.map((f) => f.id)));
+  const loose = shown?.filter((f) => !inFolder.has(f.id));
+  const filtering = !!(q || kind || by || tag);
   const small = "press grid size-9 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg";
+
+  // one file's row: open it, its tags and property, then tag, rename, download, delete
+  const fileRow = (f, i) => {
+    const kind = kindOf(f.file_name);
+    const Icon = ICON[kind] ?? ICON.pdf;
+    return (
+      <LiveLi key={f.id} i={i} className="flex items-center gap-3 px-4 py-3">
+        <Icon className="size-5 shrink-0 text-muted" aria-hidden />
+        <button type="button" onClick={() => view(f)} className="min-w-0 flex-1 text-left">
+          <span className="block truncate font-medium text-fg hover:underline">{f.file_name}</span>
+          <span className="block text-xs text-muted">
+            {size(f.size)} · {f.uploaded_by?.split("@")[0]} · {ago(f.created_at)}
+          </span>
+          {/* where the search was found inside it, «matches» marked */}
+          {q && inside?.get(f.id) && (
+            <span className="mt-0.5 line-clamp-2 block text-xs text-charcoal">
+              …{inside.get(f.id).split(/«|»/).map((part, k) => (k % 2 ? <mark key={k} className="rounded-sm bg-gold/25 text-fg">{part}</mark> : part))}…
+            </span>
+          )}
+        </button>
+        {/* its tags and property: a tap on a tag shows everything tagged so */}
+        <span className="hidden max-w-[45%] flex-wrap justify-end gap-1 sm:flex">
+          {(f.tags ?? []).map((t) => (
+            <button key={t} type="button" onClick={() => setParam("tag", t)} className="press rounded-full bg-sunken px-2 py-0.5 text-xs text-fg hover:bg-line">{t}</button>
+          ))}
+          {!grouped && propertyOf(f) && (
+            <Link to={propertyOf(f).to} className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-xs text-muted hover:text-fg">
+              <Folder className="size-3" aria-hidden /> {propertyOf(f).name}
+            </Link>
+          )}
+        </span>
+        {shelf === "presentations" && kind === "pdf" && (
+          <button type="button" onClick={() => view(f, true)} className={`${btnGhost} px-3 py-1.5 text-xs`}>
+            <Play className="size-3.5" aria-hidden /> Present
+          </button>
+        )}
+        <button type="button" onClick={() => setFiling(f)} className={small} aria-label={`Tag and file ${f.file_name}`}>
+          <Tag className="size-4" />
+        </button>
+        <button type="button" onClick={() => rename(f)} className={small} aria-label={`Rename ${f.file_name}`}>
+          <Pencil className="size-4" />
+        </button>
+        <button type="button" onClick={() => download(f)} className={small} aria-label={`Download ${f.file_name}`}>
+          <Download className="size-4" />
+        </button>
+        <button type="button" onClick={() => remove(f)} className={`${small} hover:text-danger`} aria-label={`Delete ${f.file_name}`}>
+          <Trash2 className="size-4" />
+        </button>
+      </LiveLi>
+    );
+  };
 
   return (
     <div
@@ -236,7 +390,7 @@ export default function Library({ shelf }) {
           <label className="relative min-w-0 flex-1 basis-56">
             <span className="sr-only">Search {s.title.toLowerCase()}</span>
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
-            <input type="search" placeholder="Search by name…" value={q} onChange={(e) => setParam("q", e.target.value)} className={`${input} pl-9`} />
+            <input type="search" placeholder="Search names and what's inside…" value={q} onChange={(e) => setParam("q", e.target.value)} className={`${input} pl-9`} />
           </label>
           {people.length > 1 && (
             <Select aria-label="Added by" value={by} onChange={(e) => setParam("by", e.target.value)} className={`${input} w-auto min-w-40 flex-1 sm:flex-none`}>
@@ -244,6 +398,15 @@ export default function Library({ shelf }) {
               {people.map((p) => <option key={p} value={p}>{`Added by ${p.split("@")[0]}`}</option>)}
             </Select>
           )}
+          {tagsHere.length > 0 && (
+            <Select aria-label="Tagged as" value={tag} onChange={(e) => setParam("tag", e.target.value)} className={`${input} w-auto min-w-40 flex-1 sm:flex-none`}>
+              <option value="">Any tag</option>
+              {tagsHere.map((t) => <option key={t} value={t}>{t}</option>)}
+            </Select>
+          )}
+          <button type="button" aria-pressed={grouped} onClick={() => setParam("group", grouped ? "" : "property")} className={`${btnGhost} ${grouped ? "border-navy bg-navy text-cream" : ""}`}>
+            <Folder className="size-4" aria-hidden /> By property
+          </button>
           <Select aria-label="Order" value={sort} onChange={(e) => setParam("sort", e.target.value === "new" ? "" : e.target.value)} className={`${input} w-auto min-w-40 flex-1 sm:flex-none`}>
             {Object.entries(SORTS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
           </Select>
@@ -280,37 +443,19 @@ export default function Library({ shelf }) {
             </Empty>
           ) : (
             <ul className="divide-y divide-line">
-              <Live>
-                {shown.map((f, i) => {
-                  const kind = kindOf(f.file_name);
-                  const Icon = ICON[kind] ?? ICON.pdf;
-                  return (
-                    <LiveLi key={f.id} i={i} className="flex items-center gap-3 px-4 py-3">
-                      <Icon className="size-5 shrink-0 text-muted" aria-hidden />
-                      <button type="button" onClick={() => view(f)} className="min-w-0 flex-1 text-left">
-                        <span className="block truncate font-medium text-fg hover:underline">{f.file_name}</span>
-                        <span className="block text-xs text-muted">
-                          {size(f.size)} · {f.uploaded_by?.split("@")[0]} · {ago(f.created_at)}
-                        </span>
-                      </button>
-                      {shelf === "presentations" && kind === "pdf" && (
-                        <button type="button" onClick={() => view(f, true)} className={`${btnGhost} px-3 py-1.5 text-xs`}>
-                          <Play className="size-3.5" aria-hidden /> Present
-                        </button>
-                      )}
-                      <button type="button" onClick={() => rename(f)} className={small} aria-label={`Rename ${f.file_name}`}>
-                        <Pencil className="size-4" />
-                      </button>
-                      <button type="button" onClick={() => download(f)} className={small} aria-label={`Download ${f.file_name}`}>
-                        <Download className="size-4" />
-                      </button>
-                      <button type="button" onClick={() => remove(f)} className={`${small} hover:text-danger`} aria-label={`Delete ${f.file_name}`}>
-                        <Trash2 className="size-4" />
-                      </button>
-                    </LiveLi>
-                  );
-                })}
-              </Live>
+              {folders.map((d) => (
+                <li key={d.key}>
+                  <details open className="group">
+                    <summary className="flex cursor-pointer items-center gap-2 bg-sunken/50 px-4 py-2.5 text-sm font-medium text-fg">
+                      <Folder className="size-4 text-gold-ink" aria-hidden /> <span className="min-w-0 flex-1 truncate">{d.name}</span>
+                      <span className="text-xs text-muted tabular-nums">{d.files.length}</span>
+                      <Link to={d.to} className="text-xs text-muted underline underline-offset-2 hover:text-fg" onClick={(e) => e.stopPropagation()}>Open property</Link>
+                    </summary>
+                    <ul className="divide-y divide-line border-t border-line pl-4">{d.files.map(fileRow)}</ul>
+                  </details>
+                </li>
+              ))}
+              <Live>{loose.map(fileRow)}</Live>
             </ul>
           )}
         </div>
@@ -324,6 +469,17 @@ export default function Library({ shelf }) {
 
       {over && <div aria-hidden className="pointer-events-none absolute -inset-3 z-20 rounded-2xl ring-2 ring-gold/40" />}
       {open && <Viewer {...open} onClose={() => setOpen(null)} />}
+      <Modal open={!!filing} onClose={() => setFiling(null)} title="Tag and file">
+        {filing && (
+          <FileIt
+            file={filing}
+            onSaved={(row) => {
+              setFiles((fs) => fs.map((x) => (x.id === row.id ? row : x)));
+              setFiling(null);
+            }}
+          />
+        )}
+      </Modal>
     </div>
   );
 }

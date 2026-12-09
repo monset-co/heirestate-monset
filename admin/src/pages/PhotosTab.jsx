@@ -6,7 +6,7 @@ import { Empty, ErrorNote, btnDanger, btnGhost, card, input, ask } from "../ui";
 
 // A photo, shrunk in the browser to at most 2000px wide and sent as WebP: smaller uploads, the same
 // look on the sites, and no image service to pay for.
-async function shrink(file) {
+export async function shrink(file) {
   const img = await createImageBitmap(file);
   const scale = Math.min(1, 2000 / img.width);
   const canvas = Object.assign(document.createElement("canvas"), { width: Math.round(img.width * scale), height: Math.round(img.height * scale) });

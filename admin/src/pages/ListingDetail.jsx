@@ -7,13 +7,14 @@ import { TYPES, price } from "../../../src/listings/types.js";
 import { projects } from "../../../src/projects.js";
 import ListingForm from "./ListingForm";
 import PhotosTab from "./PhotosTab";
+import PropertyFiles from "./PropertyFiles";
 import Activity from "./Activity";
 import ListingCard from "../ListingCard";
 import { api } from "../api";
 import { Skeleton, toast } from "../motion";
 
 const DOMAIN = "heirestates.com";
-const TABS = ["Details", "Photos", "Activity"];
+const TABS = ["Details", "Photos", "Documents", "Activity"];
 
 // One listing, laid out as the dashboard's client pages are: a header, then tabs kept in the
 // address (?tab=Photos) so a reload or a shared link opens the same one.
@@ -104,6 +105,7 @@ export default function ListingDetail() {
             <PhotosTab listingId={l.id} />
           </div>
         )}
+        {tab === "Documents" && <PropertyFiles listingId={l.id} />}
         {tab === "Activity" && <Activity entity="listings" id={l.id} also={{ entity: "listing_photos", parent: "listing_id" }} />}
       </div>
     </>

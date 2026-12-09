@@ -66,7 +66,7 @@ export async function run(env, now = Date.now()) {
   const [leads, reminders, fresh] = await Promise.all([
     d.get(
       "leads?select=id,name,stage,temperature,reserved_at,looking_to,property_types,areas,buildings,near,near_km,furnishings,budget_max,needed_by,priorities,agent:admin_users(email,active)" +
-        "&stage=in.(new,contacted,viewing,reserved)&agent_id=not.is.null&limit=2000"
+        "&stage=in.(new,contacted,viewing,negotiation,reserved)&agent_id=not.is.null&limit=2000"
     ),
     // a day late, but not ancient: turning this on mustn't bring up every forgotten one at once
     d.get(`reminders?select=id,body,due_at,lead_id,agent:admin_users(email,active),lead:leads(name,agent:admin_users(email,active))&done_at=is.null&due_at=lt.${iso(now - DAY)}&due_at=gt.${iso(now - 14 * DAY)}&limit=200`),

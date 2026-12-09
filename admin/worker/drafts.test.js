@@ -1,7 +1,7 @@
 // npm test: filling a Word template's {{blanks}} (drafts.js), the part that has to be exactly right
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fillXml, wordsOf, xlsxText, docxText } from "./drafts.js";
+import { editXml, fillXml, wordsOf, xlsxText, docxText } from "./drafts.js";
 import { strToU8, zipSync } from "fflate";
 
 test("an Excel workbook reads as its sheets' rows, text and numbers, gaps kept", () => {
@@ -37,4 +37,14 @@ test("blanks match loosely, values are escaped, line breaks become Word breaks, 
 test("paragraphs without blanks are left exactly as they were", () => {
   const p = `<w:p><w:r><w:t>No blanks here</w:t></w:r></w:p>`;
   assert.equal(fillXml(p, { x: "y" }), p);
+});
+
+test("an edit finds words Word split over runs, keeps each run's look, and counts every place", () => {
+  const doc = `<w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Rent: ₱35,</w:t></w:r><w:r><w:t>000 a month. Deposit ₱35,000.</w:t></w:r></w:p><w:p><w:r><w:t>Untouched &amp; fine</w:t></w:r></w:p></w:body>`;
+  const counts = [0, 0];
+  const out = editXml(doc, [{ find: "₱35,000", replace: "₱38,000" }, { find: "not there", replace: "x" }], counts);
+  assert.deepEqual(counts, [2, 0]);
+  assert.match(out, /<w:b\/><\/w:rPr><w:t xml:space="preserve">Rent: ₱38,000<\/w:t>/); // the bold run takes the new figure
+  assert.match(out, /<w:t xml:space="preserve"> a month\. Deposit ₱38,000\.<\/w:t>/);
+  assert.match(out, /<w:t>Untouched &amp; fine<\/w:t>/); // paragraphs without a match are left byte for byte
 });

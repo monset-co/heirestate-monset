@@ -67,6 +67,7 @@ const tone = {
   new: "bg-gold/25 text-gold-ink",
   contacted: "bg-sky-600/12 text-sky-800",
   viewing: "bg-violet-600/12 text-violet-800",
+  negotiation: "bg-orange-600/12 text-orange-800",
   closed: "bg-emerald-600/12 text-emerald-800",
   lost: "bg-sunken text-muted",
   // how warm a lead is

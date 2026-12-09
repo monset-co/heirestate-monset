@@ -3,6 +3,7 @@
 // shows on a site. A row opens its full record to read, copy the post summary from, or edit.
 import { Check, ChevronDown, Copy, Download, ExternalLink, Globe, LayoutGrid, MapPin, Pencil, Plus, Search, SlidersHorizontal, Table2, Trash2 } from "lucide-react";
 import { Chip } from "./Matches";
+import PropertyFiles from "./PropertyFiles";
 import { AREAS, inArea, LANDMARK, LANDMARKS, RADII, distance } from "../match";
 // the map (Leaflet, ~45 KB) loads when one is first shown, not with the table
 const MapView = lazy(() => import("../MapView"));
@@ -441,6 +442,12 @@ export function PropertyView({ row: r, onEdit, onStatus }) {
         </div>
       )}
         </>
+      )}
+      {/* its own folder: contracts and papers, and the team's photos of it */}
+      {r.id && (
+        <div className="border-t border-line pt-4">
+          <PropertyFiles inventoryId={r.id} />
+        </div>
       )}
       <div className="flex flex-wrap gap-2">
         {/* opened from a lead's matches there's no form here: Edit goes to the Inventory page */}

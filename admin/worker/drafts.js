@@ -32,21 +32,25 @@ export async function storage(env, token, bucket, path, init = {}) {
 // characters are taken out of the runs after. Text outside blanks isn't touched.
 // A blank with no value is left as it is, so the preview shows what's still missing.
 export function fillParagraph(p, values) {
+  return rewrite(p, (whole) => [...whole.matchAll(BLANK)].filter((m) => valueOf(values, m[1]) != null).map((m) => ({ index: m.index, length: m[0].length, value: String(valueOf(values, m[1])) })));
+}
+
+// a paragraph with some stretches of its text replaced, across however Word split it into runs;
+// hitsOf(the paragraph's text) gives { index, length, value } for each, in order, not overlapping
+function rewrite(p, hitsOf) {
   const runs = [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)];
   if (!runs.length) return p;
   const texts = runs.map((m) => unxml(m[1]));
   const whole = texts.join("");
-  if (!whole.includes("{{")) return p;
+  const found = hitsOf(whole);
+  if (!found.length) return p;
   const starts = [];
   texts.reduce((at, t) => (starts.push(at), at + t.length), 0);
   const runAt = (i) => starts.findLastIndex((s, k) => s <= i && (i < s + texts[k].length || k === texts.length - 1));
-  const hits = [...whole.matchAll(BLANK)].filter((m) => valueOf(values, m[1]) != null).reverse(); // right to left: earlier offsets stay right
-  for (const m of hits) {
-    const from = m.index;
-    const to = m.index + m[0].length;
+  for (const { index: from, length, value } of found.toReversed()) { // right to left: earlier offsets stay right
+    const to = from + length;
     const a = runAt(from);
     const b = runAt(to - 1);
-    const value = String(valueOf(values, m[1]));
     if (a === b) texts[a] = texts[a].slice(0, from - starts[a]) + value + texts[a].slice(to - starts[a]);
     else {
       const tail = texts[b].slice(to - starts[b]);
@@ -66,6 +70,45 @@ const valueOf = (values, blank) => (Object.hasOwn(values, key(blank)) ? values[k
 
 export function fillXml(doc, values) {
   return doc.replace(/<w:p[ >][\s\S]*?<\/w:p>/g, (p) => fillParagraph(p, values));
+}
+
+// Mons's edits: each { find, replace } swaps every place `find` appears within one paragraph, the
+// rest of the file untouched (letterhead, tables, fonts). counts[i] says how often edit i was made.
+export function editXml(doc, edits, counts) {
+  edits.forEach(({ find, replace }, i) => {
+    doc = doc.replace(/<w:p[ >][\s\S]*?<\/w:p>/g, (p) =>
+      rewrite(p, (whole) => {
+        const hits = [];
+        for (let at = whole.indexOf(find); at >= 0; at = whole.indexOf(find, at + find.length)) hits.push({ index: at, length: find.length, value: replace });
+        counts[i] += hits.length;
+        return hits;
+      })
+    );
+  });
+  return doc;
+}
+
+// an edited copy of a Word file in the Library, saved as a draft beside her reply; the original
+// stays as it was
+export async function edit(env, token, u, { id, edits, file_name }) {
+  const said = (m) => Object.assign(new Error(m), { said: true });
+  const [t] = await u.get(`library_files?select=id,file_name,file_path,shelf,tags,inventory_id,listing_id&id=eq.${Number(id) || 0}`);
+  if (!t) throw said(`There's no Library file #${id}`);
+  if (!/\.docx$/i.test(t.file_name)) throw said(`${t.file_name} isn't a Word file: only .docx can be edited. Suggest the changes in words, or draft a new one from a template`);
+  const list = (Array.isArray(edits) ? edits : [])
+    .map((e) => ({ find: String(e?.find ?? ""), replace: String(e?.replace ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").slice(0, 4000) }))
+    .filter((e) => e.find && e.find.length <= 2000)
+    .slice(0, 40);
+  if (!list.length) throw said("No edits: give each one the exact words to find and what replaces them");
+  const files = unzipSync(new Uint8Array(await (await storage(env, token, "library", t.file_path)).arrayBuffer()));
+  const counts = list.map(() => 0);
+  const out = {};
+  for (const [n, data] of Object.entries(files)) out[n] = TEXT_PART.test(n) ? strToU8(editXml(strFromU8(data), list, counts)) : data;
+  const name = `${String(file_name || `${t.file_name.replace(/\.docx$/i, "")} (edited)`).replace(/\.docx$/i, "").replace(/[^\w .()-]+/g, "_").slice(0, 100)}.docx`;
+  const bytes = zipSync(out);
+  const path = `drafts/${crypto.randomUUID()}/${name}`;
+  if (counts.some(Boolean)) await storage(env, token, "mons-uploads", path, { method: "POST", headers: { "Content-Type": WORD }, body: bytes });
+  return { original: t, file: { path, name, type: WORD }, bytes, made: list.map((e, i) => ({ find: e.find.slice(0, 80), times: counts[i] })) };
 }
 
 // the words of a Word file, paragraph by paragraph (blanks show as typed)

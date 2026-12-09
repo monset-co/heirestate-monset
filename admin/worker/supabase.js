@@ -2,7 +2,7 @@
 // so every use of it here is narrow and checked; whoIs() works out who sent a request from their own
 // sign-in token.
 
-function headers(key) {
+export function headers(key) {
   // a legacy service_role key is a JWT and goes as the bearer too; a secret key goes alone
   return { apikey: key, ...(key.startsWith("eyJ") && { Authorization: `Bearer ${key}` }) };
 }

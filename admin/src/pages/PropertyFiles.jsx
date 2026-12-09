@@ -1,0 +1,159 @@
+// A property's own folder in the Library: its papers (contracts, authorities, proposals…, each
+// tagged) and, for an Inventory property, its own photos. Shown on the property's card in the
+// Inventory and on a listing's Documents tab. Everything here is also on the Library pages, filed
+// under the property, and Mons can find, file and add to it.
+import { Download, ImagePlus, Tag, Trash2, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { supabase, run } from "../supabase";
+import { toast } from "../motion";
+import { ErrorNote, Modal, ask, btnGhost } from "../ui";
+import { BUCKET, FileIt, WITH_PROPERTY, addToLibrary, signed } from "./Library";
+import { ICON, Viewer, kindOf, size } from "./FilesTab";
+import { shrink } from "./PhotosTab";
+
+export default function PropertyFiles({ inventoryId, listingId }) {
+  const link = inventoryId ? { inventory_id: inventoryId } : { listing_id: listingId };
+  const [files, setFiles] = useState(null);
+  const [urls, setUrls] = useState({}); // photo thumbnails, by path
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [open, setOpen] = useState(null);
+  const [filing, setFiling] = useState(null);
+  const docPick = useRef(null);
+  const photoPick = useRef(null);
+
+  useEffect(() => {
+    let live = true;
+    const [col, id] = Object.entries(link)[0];
+    run(supabase.from("library_files").select(WITH_PROPERTY).eq(col, id).order("created_at", { ascending: false })).then((r) => live && setFiles(r), (e) => live && setError(e.message));
+    return () => (live = false);
+  }, [inventoryId, listingId]);
+
+  const photos = (files ?? []).filter((f) => f.shelf === "photos");
+  const docs = (files ?? []).filter((f) => f.shelf !== "photos");
+  // the bucket is private: thumbnails through links signed for an hour
+  useEffect(() => {
+    const need = photos.filter((p) => !urls[p.file_path]).map((p) => p.file_path);
+    if (!need.length) return;
+    run(supabase.storage.from(BUCKET).createSignedUrls(need, 3600)).then((r) => setUrls((u) => ({ ...u, ...Object.fromEntries(r.map((x) => [x.path, x.signedUrl])) })), () => {});
+  }, [files]);
+
+  async function add(list, photo) {
+    const all = [...list];
+    setError("");
+    const failed = [];
+    for (const [i, file] of all.entries()) {
+      setBusy(`Adding ${i + 1} of ${all.length}…`);
+      try {
+        const row = photo ? await addToLibrary("photos", await shrink(file), link, `${file.name.replace(/\.[^.]+$/, "")}.webp`) : await addToLibrary("documents", file, link);
+        setFiles((fs) => [row, ...(fs ?? [])]);
+      } catch (err) {
+        failed.push(err.message);
+      }
+    }
+    setBusy("");
+    if (failed.length) setError(failed.join(" · "));
+    else toast(photo ? "Photos added" : "Added. Tag them so they're easy to find.");
+  }
+
+  async function view(f) {
+    try {
+      const url = await signed(f, 600);
+      if (kindOf(f.file_name)) setOpen({ file: f, url });
+      else location.href = `${url}&download=${encodeURIComponent(f.file_name)}`;
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function remove(f) {
+    if (!(await ask({ title: `Delete “${f.file_name}”?`, body: "It's gone for the whole team, from the Library too. It can't be undone.", yes: "Delete", danger: true }))) return;
+    try {
+      await run(supabase.from("library_files").delete().eq("id", f.id));
+      await run(supabase.storage.from(BUCKET).remove([f.file_path]));
+      setFiles((fs) => fs.filter((x) => x.id !== f.id));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  const small = "press grid size-8 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg";
+  return (
+    <div className="grid gap-4 text-sm">
+      <section className="grid gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <p className="label text-muted">Documents {docs.length > 0 && <span className="tabular-nums">· {docs.length}</span>}</p>
+          <button type="button" className={`${btnGhost} px-3 py-1.5 text-xs`} onClick={() => docPick.current.click()} disabled={!!busy}>
+            <Upload className="size-3.5" aria-hidden /> Add documents
+          </button>
+        </div>
+        {!files ? (
+          <p className="text-xs text-muted">Loading…</p>
+        ) : !docs.length ? (
+          <p className="text-xs text-muted">No contracts or papers filed here yet.</p>
+        ) : (
+          <ul className="divide-y divide-line rounded-lg border border-line">
+            {docs.map((f) => {
+              const Icon = ICON[kindOf(f.file_name)] ?? ICON.pdf;
+              return (
+                <li key={f.id} className="flex items-center gap-2 px-3 py-2">
+                  <Icon className="size-4 shrink-0 text-muted" aria-hidden />
+                  <button type="button" onClick={() => view(f)} className="min-w-0 flex-1 text-left">
+                    <span className="block truncate font-medium text-fg hover:underline">{f.file_name}</span>
+                    <span className="block truncate text-xs text-muted">{f.tags?.length ? f.tags.join(" · ") : `${size(f.size)} · not tagged`}</span>
+                  </button>
+                  <button type="button" onClick={() => setFiling(f)} className={small} aria-label={`Tag ${f.file_name}`}><Tag className="size-4" /></button>
+                  <button type="button" onClick={async () => (location.href = `${await signed(f)}&download=${encodeURIComponent(f.file_name)}`)} className={small} aria-label={`Download ${f.file_name}`}><Download className="size-4" /></button>
+                  <button type="button" onClick={() => remove(f)} className={`${small} hover:text-danger`} aria-label={`Delete ${f.file_name}`}><Trash2 className="size-4" /></button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <input ref={docPick} type="file" multiple hidden accept=".pdf,.docx,.xlsx,.xls,.csv,.pptx,.jpg,.jpeg,.png,.webp" onChange={(e) => (add(e.target.files, false), (e.target.value = ""))} />
+      </section>
+
+      {inventoryId && (
+        <section className="grid gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="label text-muted">Photos {photos.length > 0 && <span className="tabular-nums">· {photos.length}</span>}</p>
+            <button type="button" className={`${btnGhost} px-3 py-1.5 text-xs`} onClick={() => photoPick.current.click()} disabled={!!busy}>
+              <ImagePlus className="size-3.5" aria-hidden /> Add photos
+            </button>
+          </div>
+          {files && !photos.length && <p className="text-xs text-muted">No photos yet. They're the team's own: the website's photos are on its listing.</p>}
+          {photos.length > 0 && (
+            <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+              {photos.map((p) => (
+                <li key={p.id} className="group relative aspect-square overflow-hidden rounded-md bg-sunken">
+                  <button type="button" onClick={() => view(p)} className="size-full" aria-label={`Open ${p.file_name}`}>
+                    {urls[p.file_path] && <img src={urls[p.file_path]} alt={p.file_name} loading="lazy" className="size-full object-cover" />}
+                  </button>
+                  <button type="button" onClick={() => remove(p)} className="absolute top-1 right-1 grid size-7 place-items-center rounded-md bg-navy-deep/70 text-cream opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Delete ${p.file_name}`}>
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <input ref={photoPick} type="file" multiple hidden accept="image/*" onChange={(e) => (add(e.target.files, true), (e.target.value = ""))} />
+        </section>
+      )}
+      {busy && <p className="text-xs text-muted">{busy}</p>}
+      <ErrorNote error={error} />
+      {open && <Viewer {...open} onClose={() => setOpen(null)} />}
+      <Modal open={!!filing} onClose={() => setFiling(null)} title="Tag and file">
+        {filing && (
+          <FileIt
+            file={filing}
+            onSaved={(row) => {
+              // filed somewhere else: it leaves this folder
+              setFiles((fs) => (row.inventory_id === (inventoryId ?? null) && row.listing_id === (listingId ?? null) ? fs.map((x) => (x.id === row.id ? row : x)) : fs.filter((x) => x.id !== row.id)));
+              setFiling(null);
+            }}
+          />
+        )}
+      </Modal>
+    </div>
+  );
+}

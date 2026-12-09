@@ -2,7 +2,7 @@
 // reaches a card or the database (mons.js term, clean)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actions, cleanDesign, placePhotos, term } from "./mons.js";
+import { actions, answer, cleanDesign, placePhotos, term } from "./mons.js";
 
 test("term keeps a search inside its PostgREST filter", () => {
   assert.equal(term("Ana Cruz"), "Ana Cruz");
@@ -71,4 +71,27 @@ test("a design keeps its layout but loses anything that runs, and photos are fou
     html: '<img src="upload:u/1/Living room.jpg"><div style="background:url()">',
     missing: ["nope.png"],
   });
+});
+
+test("what read_document attaches reaches Gemini after the results, not inside them", async () => {
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    sent.push(JSON.parse(init.body));
+    const parts = sent.length === 1 ? [{ functionCall: { name: "read_document", args: { id: 7 } } }] : [{ text: "It's a lease." }];
+    return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts }, finishReason: "STOP" }] }));
+  };
+  const pdf = { inline_data: { mime_type: "application/pdf", data: "JVBE" } };
+  const run = { read_document: async () => ({ file: "lease.pdf", attach: [{ text: "[file]" }, pdf] }) };
+  const reply = await answer({ GEMINI_API_KEY: "k", MONS_MODEL: "m" }, { system: "s", contents: [{ role: "user", parts: [{ text: "what's in #7?" }] }], run });
+  assert.equal(reply, "It's a lease.");
+  const turn = sent[1].contents.at(-1).parts;
+  assert.equal(turn[0].functionResponse.response.result.attach, undefined);
+  assert.deepEqual(turn.slice(1), [{ text: "[file]" }, pdf]);
+});
+
+test("a deck reads as its slides' words, in slide order", async () => {
+  const { pptxText } = await import("./library.js");
+  const { zipSync, strToU8 } = await import("fflate");
+  const deck = zipSync({ "ppt/slides/slide10.xml": strToU8("<a:t>Last</a:t>"), "ppt/slides/slide2.xml": strToU8("<a:t>Price &amp; terms</a:t><a:t>₱5M</a:t>") });
+  assert.equal(pptxText(deck), "[slide 1]\nPrice & terms ₱5M\n[slide 2]\nLast");
 });
