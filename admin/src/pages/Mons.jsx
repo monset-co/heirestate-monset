@@ -65,7 +65,7 @@ function DocPreview({ file, onClose }) {
         const body = document.createElement("div");
         const styles = document.createElement("div"); // never in the page: only read from
         root.replaceChildren(body);
-        await renderAsync(blob, body, styles, { inWrapper: true, ignoreFonts: true, breakPages: true });
+        await renderAsync(blob, body, styles, { inWrapper: true, ignoreFonts: true, breakPages: true, renderChanges: true });
         const sheet = new CSSStyleSheet();
         sheet.replaceSync([...styles.querySelectorAll("style")].map((s) => s.textContent).join("\n"));
         root.adoptedStyleSheets = [sheet];

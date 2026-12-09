@@ -285,13 +285,14 @@ const ACT_TOOLS = [
   {
     name: "edit_document",
     description:
-      "Edit a Word (.docx) file in the Library (id from search_documents): find-and-replace edits, each `find` copied exactly from read_document and within one paragraph, every place it appears. Makes an edited copy attached to your reply; the original isn't touched. save: true also puts the copy in the Library beside the original (same tags and property). Asked to review or suggest, list your suggested edits in words first (what it says now, what it should say, why) and make them only once they agree. PDFs can't be edited: suggest the changes in words, or draft a new one from a template.",
+      "Edit a Word (.docx) file in the Library (id from search_documents): find-and-replace edits, each `find` copied exactly from read_document and within one paragraph, every place it appears. Makes a copy attached to your reply with each edit as a Word tracked change by Mons (struck through, then the new words), for them to accept or reject in Word; clean: true makes the edits outright instead, only when they ask for a clean copy. The original isn't touched. An edit touching a tab, line break or field can't be marked: it comes back as not_marked, to make clean or by hand. save: true also puts the copy in the Library beside the original (same tags and property). Asked to review or suggest, list your suggested edits in words first (what it says now, what it should say, why) and make them only once they agree. PDFs can't be edited: suggest the changes in words, or draft a new one from a template.",
     parameters: {
       type: "object",
       properties: {
         id: { type: "integer" },
         edits: { type: "array", items: { type: "object", properties: { find: { type: "string" }, replace: { type: "string" } }, required: ["find", "replace"] } },
-        file_name: { type: "string", description: "The copy's name, if not '<original> (edited)'" },
+        file_name: { type: "string", description: "The copy's name, if not '<original> (Mons's changes)'" },
+        clean: { type: "boolean", description: "Edits made outright, no tracked changes" },
         save: { type: "boolean" },
       },
       required: ["id", "edits"],
@@ -1388,12 +1389,12 @@ export async function chat(req, env, me, token) {
     return { file: d.file_name, contents: "below, after the results", attach: [label, part] };
   };
   // an edited copy of a Word file, attached; saved beside the original only when asked
-  run.edit_document = async ({ id, edits, file_name, save }) => {
+  run.edit_document = async ({ id, edits, file_name, save, clean }) => {
     if (drafted.length >= 3) return { error: "That's enough files for one message; ask me for the next one after" };
     if (save && !room()) return { error: "That's enough changes for one message; ask me to carry on in the next" };
-    const d = await drafts.edit(env, token, u, { id, edits, file_name });
-    const missed = d.made.filter((m) => !m.times).map((m) => m.find);
-    if (!d.made.some((m) => m.times)) return { error: "None of those words are in the file as written. read_document it and copy the words exactly, one paragraph at a time" };
+    const d = await drafts.edit(env, token, u, { id, edits, file_name, clean: !!clean });
+    const missed = d.made.filter((m) => !m.times && !m.not_marked).map((m) => m.find);
+    if (!d.made.some((m) => m.times)) return { error: d.made.some((m) => m.not_marked) ? "Those words sit beside a tab, line break or field, so they can't be marked as tracked changes. Offer a clean edit (clean: true) instead" : "None of those words are in the file as written. read_document it and copy the words exactly, one paragraph at a time" };
     drafted.push(d.file);
     let saved;
     if (save) {
@@ -1409,7 +1410,7 @@ export async function chat(req, env, me, token) {
       saved = `Saved “${d.file.name}” in the Library beside “${t.file_name}”`;
       changes.push({ text: saved, url: t.inventory_id ? `/inventory?open=${t.inventory_id}` : t.listing_id ? `/listings/${t.listing_id}?tab=Documents` : `/${t.shelf}` });
     }
-    return { attached: d.file.name, made: d.made.filter((m) => m.times), ...(missed.length && { not_found: missed }), ...(saved && { done: saved }) };
+    return { attached: d.file.name, made: d.made.filter((m) => m.times || m.not_marked), tracked: !clean, ...(missed.length && { not_found: missed }), ...(saved && { done: saved }) };
   };
   // a file from this chat (theirs, or one she made) into a property's folder in the Library
   run.save_to_property = async ({ file, inventory_id, listing_id, tags, name }) => {

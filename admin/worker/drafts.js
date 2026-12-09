@@ -88,9 +88,71 @@ export function editXml(doc, edits, counts) {
   return doc;
 }
 
+// The same edits as Word tracked changes, by Mons: each found stretch is struck through (w:del) and
+// the new words follow it (w:ins), so the person accepts or rejects each one in Word. Runs are split
+// where an edit starts and ends, each piece keeping its run's look. A run holding more than text (a
+// tab, a line break, a picture, a field) isn't split: an edit touching one is left out and counted
+// in skipped[i] instead, so it can be made as a clean edit or by hand.
+const RUN = /<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g;
+const T = /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g;
+export function trackXml(doc, edits, counts, skipped, mark = { id: 9000, author: "Mons", date: new Date().toISOString().replace(/\.\d+Z$/, "Z") }) {
+  const tag = () => `w:id="${mark.id++}" w:author="${xml(mark.author)}" w:date="${mark.date}"`;
+  const piece = (open, rPr, text) => `${open}${rPr}<w:t xml:space="preserve">${xml(text)}</w:t></w:r>`;
+  edits.forEach(({ find, replace }, e) => {
+    doc = doc.replace(/<w:p[ >][\s\S]*?<\/w:p>/g, (p) => {
+      const runs = [...p.matchAll(RUN)].map((m) => {
+        const open = m[0].match(/^<w:r(?:\s[^>]*)?>/)[0];
+        const rPr = m[0].match(/<w:rPr>[\s\S]*?<\/w:rPr>/)?.[0] ?? "";
+        const inner = m[0].slice(open.length, -"</w:r>".length).replace(rPr, "");
+        const text = [...inner.matchAll(T)].map((t) => unxml(t[1])).join("");
+        const plain = !inner.replace(T, "").replace(/<w:lastRenderedPageBreak\/>/g, "").trim();
+        return { at: m.index, xml: m[0], open, rPr, text, plain };
+      });
+      const whole = runs.map((r) => r.text).join("");
+      let start = 0;
+      for (const r of runs) (r.from = start), (start += r.text.length);
+      // where it appears, and whether every run it touches can be split
+      const hits = [];
+      for (let at = whole.indexOf(find); at >= 0; at = whole.indexOf(find, at + find.length)) {
+        const touched = runs.filter((r) => r.from < at + find.length && r.from + r.text.length > at);
+        if (touched.every((r) => r.plain)) hits.push({ from: at, to: at + find.length, first: touched[0], last: touched.at(-1) });
+        else skipped[e]++;
+      }
+      if (!hits.length) return p;
+      counts[e] += hits.length;
+      const out = runs.map((r) => {
+        const mine = hits.filter((h) => h.from < r.from + r.text.length && h.to > r.from);
+        if (!mine.length) return r.xml;
+        let html = "";
+        let at = r.from;
+        for (const h of mine) {
+          const a = Math.max(h.from, r.from);
+          const b = Math.min(h.to, r.from + r.text.length);
+          if (a > at) html += piece(r.open, r.rPr, whole.slice(at, a));
+          html += `<w:del ${tag()}>${r.open}${r.rPr}<w:delText xml:space="preserve">${xml(whole.slice(a, b))}</w:delText></w:r></w:del>`;
+          // the new words, once, after the last of what they replace, in the look of where it began
+          if (h.last === r && replace) html += `<w:ins ${tag()}>${h.first.open}${h.first.rPr}<w:t xml:space="preserve">${xml(replace).replace(/\r?\n/g, '</w:t><w:br/><w:t xml:space="preserve">')}</w:t></w:r></w:ins>`;
+          at = b;
+        }
+        if (at < r.from + r.text.length) html += piece(r.open, r.rPr, whole.slice(at, r.from + r.text.length));
+        return html;
+      });
+      // put the paragraph back with its runs swapped, everything between them as it was
+      let res = "";
+      let prev = 0;
+      runs.forEach((r, i) => {
+        res += p.slice(prev, r.at) + out[i];
+        prev = r.at + r.xml.length;
+      });
+      return res + p.slice(prev);
+    });
+  });
+  return doc;
+}
+
 // an edited copy of a Word file in the Library, saved as a draft beside her reply; the original
 // stays as it was
-export async function edit(env, token, u, { id, edits, file_name }) {
+export async function edit(env, token, u, { id, edits, file_name, clean }) {
   const said = (m) => Object.assign(new Error(m), { said: true });
   const [t] = await u.get(`library_files?select=id,file_name,file_path,shelf,tags,inventory_id,listing_id&id=eq.${Number(id) || 0}`);
   if (!t) throw said(`There's no Library file #${id}`);
@@ -102,13 +164,16 @@ export async function edit(env, token, u, { id, edits, file_name }) {
   if (!list.length) throw said("No edits: give each one the exact words to find and what replaces them");
   const files = unzipSync(new Uint8Array(await (await storage(env, token, "library", t.file_path)).arrayBuffer()));
   const counts = list.map(() => 0);
+  const skipped = list.map(() => 0);
+  const mark = { id: 9000, author: "Mons", date: new Date().toISOString().replace(/\.\d+Z$/, "Z") };
   const out = {};
-  for (const [n, data] of Object.entries(files)) out[n] = TEXT_PART.test(n) ? strToU8(editXml(strFromU8(data), list, counts)) : data;
-  const name = `${String(file_name || `${t.file_name.replace(/\.docx$/i, "")} (edited)`).replace(/\.docx$/i, "").replace(/[^\w .()-]+/g, "_").slice(0, 100)}.docx`;
+  for (const [n, data] of Object.entries(files))
+    out[n] = !TEXT_PART.test(n) ? data : strToU8(clean ? editXml(strFromU8(data), list, counts) : trackXml(strFromU8(data), list, counts, skipped, mark));
+  const name = `${String(file_name || `${t.file_name.replace(/\.docx$/i, "")} (${clean ? "edited" : "Mons's changes"})`).replace(/\.docx$/i, "").replace(/[^\w .()-]+/g, "_").slice(0, 100)}.docx`;
   const bytes = zipSync(out);
   const path = `drafts/${crypto.randomUUID()}/${name}`;
   if (counts.some(Boolean)) await storage(env, token, "mons-uploads", path, { method: "POST", headers: { "Content-Type": WORD }, body: bytes });
-  return { original: t, file: { path, name, type: WORD }, bytes, made: list.map((e, i) => ({ find: e.find.slice(0, 80), times: counts[i] })) };
+  return { original: t, file: { path, name, type: WORD }, bytes, made: list.map((e, i) => ({ find: e.find.slice(0, 80), times: counts[i], ...(skipped[i] && { not_marked: skipped[i] }) })) };
 }
 
 // the words of a Word file, paragraph by paragraph (blanks show as typed)
