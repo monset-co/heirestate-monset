@@ -12,7 +12,7 @@ import { ago } from "../crm";
 import { ICON, Viewer, kindOf, size } from "./FilesTab";
 
 const BUCKET = "library";
-const MAX_MB = 50;
+const MAX_MB = 1024;
 const SHELVES = {
   documents: {
     title: "Documents",
@@ -110,7 +110,7 @@ export default function Library({ shelf }) {
       try {
         const e = ext(file.name);
         if (!s.types.includes(e)) throw new Error(`${file.name}: ${s.title} takes ${s.say} files`);
-        if (file.size > MAX_MB * 1048576) throw new Error(`${file.name}: files must be ${MAX_MB} MB or smaller`);
+        if (file.size > MAX_MB * 1048576) throw new Error(`${file.name}: files must be 1 GB or smaller`);
         const path = `${shelf}/${crypto.randomUUID()}-${file.name.replace(/[^\w.-]+/g, "_").slice(-120)}`;
         await run(supabase.storage.from(BUCKET).upload(path, file, { contentType: MIME[e] }));
         try {
@@ -222,7 +222,7 @@ export default function Library({ shelf }) {
             <ArrowDownToLine className="size-5" aria-hidden />
           </span>
           <span className="mt-1 text-sm font-medium text-fg">{busy ? `Adding ${busy.at + 1} of ${busy.of}…` : over ? `Let go to add to ${s.title}` : "Drop files here, or choose them"}</span>
-          <span className="text-xs text-muted">{s.say} · up to {MAX_MB} MB each</span>
+          <span className="text-xs text-muted">{s.say} · up to 1 GB each</span>
           {busy && (
             <span aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 bg-gold/20">
               <span className="block h-full bg-gold transition-[width] duration-300 ease-[var(--ease-out)]" style={{ width: `${((busy.at + 0.5) / busy.of) * 100}%` }} />
