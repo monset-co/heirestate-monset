@@ -25,12 +25,14 @@ export function Pinned({ notes, onOpen }) {
   const pinned = notes?.filter((n) => n.pinned) ?? [];
   if (!pinned.length) return null;
   return (
-    <section aria-label="Pinned notes" className="mt-5 flex gap-4 overflow-x-auto px-1 pt-3 pb-2">
+    // on phones a short strip of small notes, two lines each, so the lead's details stay in view;
+    // a tap opens them all on the Notes tab
+    <section aria-label="Pinned notes" className="mt-3 flex gap-3 overflow-x-auto px-1 pt-2 pb-1 sm:mt-5 sm:gap-4 sm:pt-3 sm:pb-2">
       {pinned.map((n) => (
-        <button key={n.id} type="button" onClick={onOpen} style={{ rotate: `${TILT[n.id % 4]}deg` }} className={`sticky-note sticky-${n.color} w-56 shrink-0 rounded-sm p-4 text-left text-sm transition-[rotate] duration-200 ease-out hover:!rotate-0`}>
-          <span aria-hidden className="sticky-tape" />
-          <p className="line-clamp-4 whitespace-pre-wrap">{n.body}</p>
-          <p className="mt-2 text-[0.7rem] opacity-60">{n.author_email?.split("@")[0]} · {when(n.created_at)}</p>
+        <button key={n.id} type="button" onClick={onOpen} style={{ rotate: `${TILT[n.id % 4]}deg` }} className={`sticky-note sticky-${n.color} w-44 shrink-0 rounded-sm p-3 text-left text-xs transition-[rotate] duration-200 ease-out hover:!rotate-0 sm:w-56 sm:p-4 sm:text-sm`}>
+          <span aria-hidden className="sticky-tape hidden sm:block" />
+          <p className="line-clamp-2 whitespace-pre-wrap sm:line-clamp-4">{n.body}</p>
+          <p className="mt-1 text-[0.7rem] opacity-60 sm:mt-2">{n.author_email?.split("@")[0]} · {when(n.created_at)}</p>
         </button>
       ))}
     </section>
@@ -103,7 +105,8 @@ export function Notes({ leadId, notes, setNotes }) {
 
   const sorted = notes && [...notes].sort((a, b) => b.pinned - a.pinned);
   return (
-    <div className="grid max-w-5xl gap-6">
+    // room at the bottom on phones, so the last notes scroll clear of the pad and bin in the corner
+    <div className="grid max-w-5xl gap-6 pb-40 md:pb-0">
       <ErrorNote error={error} />
       <ul ref={wall} className={`grid min-h-64 gap-6 rounded-xl p-1 transition-colors duration-150 [grid-template-columns:repeat(auto-fill,minmax(14rem,1fr))] ${hover === "wall" ? "bg-gold/10 ring-2 ring-gold/50" : ""}`}>
         {draft && (
