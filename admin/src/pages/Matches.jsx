@@ -53,11 +53,12 @@ export default function Matches({ lead }) {
       setError(e.message);
     }
   }
-  const statuses = lead.looking_to?.length ? lead.looking_to.flatMap((w) => LOOKING_TO[w] ?? []) : START[lead.category];
+  const statuses = (lead.looking_to?.length ? lead.looking_to.flatMap((w) => LOOKING_TO[w] ?? []) : START[lead.category]) ?? [];
   const key = JSON.stringify([statuses, lead.property_types, lead.areas, lead.buildings, lead.furnishings, lead.budget_max, lead.needed_by, lead.near, lead.near_km]);
 
   useEffect(() => {
-    if (!statuses.length) return setList([]);
+    // only selling or leasing out: they bring a property, so there's nothing to match
+    if (!statuses.length) return void setRows([]);
     every(() => supabase.from("inventory").select("id, status, type, location, building, price, price_text, furnishing, available, available_from, lat, lng, geo").overlaps("status", statuses).order("id")).then(
       setRows,
       (e) => setError(e.message)
