@@ -158,7 +158,7 @@ export function Chat({ thread, onChange }) {
 
       <div className="border-t border-line p-3">
         <ErrorNote error={error} />
-        <Copilot />
+        <Copilot thread={thread} onDraft={(t) => setText(t)} canReply={open} />
         {open ? (
           <form onSubmit={send} className="mt-0 flex items-end gap-2">
             <label className="flex-1">
@@ -278,22 +278,45 @@ function Media({ m, leadId }) {
   );
 }
 
-// The AI copilot (Claude): drafts a reply or sums the chat up as a sticky note. It never sends on its
-// own; an agent reads, edits and presses Send.
-// ponytail: buttons only, until WhatsApp is connected and the Worker has an /api/copilot route
-function Copilot() {
-  const soon = "Coming once WhatsApp is connected";
+// The copilot (Mons, mons.js whatsapp): drafts a reply into the box, or sums the chat up as a note on
+// the lead. It never sends on its own; an agent reads, edits and presses Send.
+function Copilot({ thread, onDraft, canReply }) {
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  async function ask(mode) {
+    setBusy(mode);
+    setError("");
+    try {
+      const out = await api("mons/whatsapp", { thread_id: thread.id, mode });
+      if (mode === "reply") {
+        onDraft(out.text);
+        toast("Mons drafted a reply. Read it and fill any [brackets] before you send.");
+      } else toast("Summary added to the lead's notes");
+    } catch (e) {
+      setError(e.message);
+    }
+    setBusy("");
+  }
   return (
     <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
       <span className="inline-flex items-center gap-1 font-semibold text-accent-ink">
-        <Sparkles className="size-3.5" aria-hidden /> Copilot
+        <Sparkles className="size-3.5" aria-hidden /> Mons
       </span>
-      {["Draft a reply", "Sum up as a sticky note"].map((l) => (
-        <button key={l} type="button" disabled title={soon} className="rounded-full border border-line px-2.5 py-1 text-muted disabled:cursor-not-allowed">
-          {l}
+      {canReply && (
+        <button type="button" disabled={!!busy} onClick={() => ask("reply")} className="rounded-full border border-line px-2.5 py-1 hover:bg-sunken disabled:opacity-60">
+          {busy === "reply" ? "Drafting…" : "Draft a reply"}
         </button>
-      ))}
-      <span className="text-muted">· {soon}</span>
+      )}
+      <button
+        type="button"
+        disabled={!!busy || !thread.lead_id}
+        title={thread.lead_id ? undefined : "Link this chat to a lead first"}
+        onClick={() => ask("summary")}
+        className="rounded-full border border-line px-2.5 py-1 hover:bg-sunken disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        {busy === "summary" ? "Summing up…" : "Sum up as a note"}
+      </button>
+      {error && <span className="text-danger">{error}</span>}
     </div>
   );
 }

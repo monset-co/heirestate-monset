@@ -4,13 +4,13 @@
 // also the panel on every desktop page (MonsPanel, in Shell.jsx), which tells her the page. Files can be
 // dropped, pasted or attached (screenshots, flyers, PDF price lists): they go to the mons-uploads
 // bucket and the Worker hands them to her with the message.
-import { Check, Download, FileText, Mic, Paperclip, Send, Sparkles, X } from "lucide-react";
+import { Check, Copy, Download, FileText, Mic, Paperclip, Send, Sparkles, Undo2, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
 import { api } from "../api";
 import { useMe } from "../me";
-import { SkeletonRows } from "../motion";
+import { SkeletonRows, toast } from "../motion";
 import { ErrorNote, Modal, btn, btnGhost, card, input } from "../ui";
 import { when } from "../crm";
 import MonsUsage from "../MonsUsage";
@@ -127,22 +127,52 @@ function Rich({ text = "" }) {
   text = String(text ?? "").replace(/^#{1,6}\s+/gm, "").replace(/^\s*(---+|\*\*\*+)\s*$/gm, "").replace(/^(\s*)[*-]\s+/gm, "$1• ").replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1$2").replace(/\n{3,}/g, "\n\n");
   return inline(text);
 }
-// links only to the admin's own pages: one leading slash, never "//host" or "/\host" (off-site).
+// links to the admin's own pages: one leading slash, never "//host" or "/\host" (off-site); and
+// the public sites' pages (a listing's link for a client), which open in a new tab. Nothing else
+// becomes a link, so an address from a client's message or a web page stays text.
 // Bold is read again for links inside it (**[Ana](/leads/5)** is common); a full stop she puts
 // inside the brackets is left out of the address.
+const OURS = "https:\\/\\/(?:[a-z0-9-]+\\.)?heirestates\\.com(?![\\w-]|\\.[\\w-])(?:\\/[^\\s)\\]]*)?";
+const PARTS = new RegExp(`(\\[[^\\]]+\\]\\(\\/(?![/\\\\])[^)\\s]*\\)|\\[[^\\]]+\\]\\(${OURS}\\)|${OURS}|\\*\\*[^*]+\\*\\*)`, "g");
+const SITE_LINK = new RegExp(`^(?:\\[([^\\]]+)\\]\\((${OURS})\\)|(${OURS}))$`);
+const linkCss = "font-medium underline decoration-gold/60 underline-offset-2 hover:decoration-gold";
 function inline(text) {
-  return text.split(/(\[[^\]]+\]\(\/(?![/\\])[^)\s]*\)|\*\*[^*]+\*\*)/g).map((s, i) => {
+  return text.split(PARTS).map((s, i) => {
+    if (!s) return null;
     const link = s.match(/^\[([^\]]+)\]\((\/(?![/\\])[^)\s]*)\)$/);
     if (link)
       return (
-        <Link key={i} to={link[2].replace(/[.,;:!?]+$/, "")} className="font-medium underline decoration-gold/60 underline-offset-2 hover:decoration-gold">
+        <Link key={i} to={link[2].replace(/[.,;:!?]+$/, "")} className={linkCss}>
           {link[1]}
         </Link>
       );
+    const site = s.match(SITE_LINK);
+    if (site) {
+      const url = (site[2] ?? site[3]).replace(/[.,;:!?]+$/, "");
+      return (
+        <Fragment key={i}>
+          <a href={url} target="_blank" rel="noopener noreferrer" className={linkCss}>
+            {site[1] ?? url}
+          </a>
+          {site[3]?.slice(url.length)}
+        </Fragment>
+      );
+    }
     if (/^\*\*[^*]+\*\*$/.test(s)) return <strong key={i}>{inline(s.slice(2, -2))}</strong>;
     return <Fragment key={i}>{s}</Fragment>;
   });
 }
+
+// her reply as plain text to paste into WhatsApp or an email: admin links (which only the team can
+// open) become their words, site links their full address, bold plain
+export const plain = (text = "") =>
+  String(text)
+    .replace(/\[([^\]]+)\]\((\/(?![/\\])[^)\s]*)\)/g, "$1")
+    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, (_, label, url) => (label === url ? url : `${label}: ${url}`))
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^(\s*)\*\s+/gm, "$1- ")
+    .trim();
 
 // A bigger change she proposed: Confirm runs it as whoever presses it; anyone in the chat can.
 const STATE = { done: "Done", declined: "Not done", failed: "Didn't go through" };
@@ -351,6 +381,18 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
     }
   }
 
+  // one of her small changes taken back (mons.js undo); the message shows it struck through
+  async function undo(id, index) {
+    setError("");
+    try {
+      const { changes } = await api("mons/undo", { id, index });
+      setMsgs((l) => l.map((x) => (x.id === id ? { ...x, changes } : x)));
+      toast("Undone");
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   return (
     <section
       aria-label="Mons"
@@ -416,6 +458,15 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
                   }`}
                 >
                   <p className="break-words whitespace-pre-wrap">{m.from_mons ? <Rich text={m.body} /> : m.body}</p>
+                  {m.from_mons && m.body && (
+                    <button
+                      type="button"
+                      onClick={() => navigator.clipboard.writeText(plain(m.body)).then(() => toast("Copied, ready to paste"), () => setError("This browser wouldn't copy it. Select the text instead."))}
+                      className="press -mb-1 mt-1 inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-muted hover:bg-bg hover:text-fg"
+                    >
+                      <Copy className="size-3.5" aria-hidden /> Copy
+                    </button>
+                  )}
                   {m.attachments?.length > 0 && (
                     <ul className="mt-1.5 space-y-1 text-xs" aria-label="Files">
                       {m.attachments.map((f) => (
@@ -443,11 +494,22 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
                   {m.changes?.length > 0 && (
                     <ul className="mt-2 space-y-1 border-t border-line pt-2 text-xs" aria-label="What Mons changed">
                       {m.changes.map((c, i) => (
-                        <li key={i} className="flex gap-1.5">
-                          <Check className="mt-0.5 size-3.5 shrink-0 text-gold-ink" aria-hidden />
-                          <Link to={c.url} className="hover:underline">
-                            {c.text}
-                          </Link>
+                        <li key={i} className="flex items-start gap-1.5">
+                          {c.undone ? <Undo2 className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden /> : <Check className="mt-0.5 size-3.5 shrink-0 text-gold-ink" aria-hidden />}
+                          {c.undone ? (
+                            <span className="text-muted">
+                              <s>{c.text}</s> · undone by {c.undone}
+                            </span>
+                          ) : (
+                            <Link to={c.url} className="min-w-0 flex-1 hover:underline">
+                              {c.text}
+                            </Link>
+                          )}
+                          {c.undo?.length > 0 && !c.undone && (
+                            <button type="button" onClick={() => undo(m.id, i)} className="-my-1 shrink-0 rounded px-1.5 py-1 font-medium text-accent-ink hover:bg-sunken" aria-label={`Undo: ${c.text}`}>
+                              Undo
+                            </button>
+                          )}
                         </li>
                       ))}
                     </ul>

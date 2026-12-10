@@ -1,0 +1,55 @@
+// the pieces added with undo, booking changes, website drafts and fresh Word files
+import test from "node:test";
+import assert from "node:assert/strict";
+import { booking, draftListing } from "./mons.js";
+import { newDocxXml } from "./drafts.js";
+import { deckPptx } from "../src/pptx.js";
+import { unzipSync, strFromU8 } from "fflate";
+
+const was = { id: "abc123", title: "Viewing: Alto 2BR", start: "2026-12-12T14:00", end: "2026-12-12T15:30", allDay: false, location: "Alto", notes: "n", guests: [{ email: "a@b.co" }], color: "5", reminders: null, lead_id: 7 };
+
+test("a booking moved keeps its length and everything not asked about", () => {
+  const b = booking(was, { id: "abc123", start: "2026-12-13T10:00" });
+  assert.equal(b.start, "2026-12-13T10:00");
+  assert.equal(b.end, "2026-12-13T11:30");
+  assert.equal(b.title, was.title);
+  assert.deepEqual(b.guests, ["a@b.co"]);
+  assert.equal(b.lead_id, 7);
+  assert.equal(booking(was, { id: "abc123", location: "Office" }).start, "2026-12-12T14:00");
+});
+
+test("an all-day booking's end day comes back inclusive", () => {
+  const b = booking({ ...was, allDay: true, start: "2026-12-12", end: "2026-12-14" }, { title: "Open house" });
+  assert.equal(b.allDay, true);
+  assert.equal(b.start, "2026-12-12");
+  assert.equal(b.end, "2026-12-13");
+});
+
+test("a draft listing carries only public facts and ends its address in the inventory id", () => {
+  const d = draftListing({ id: 42, type: "2BR Condo", building: "Alto", location: "Lahug, Cebu City", price: 8500000, status: ["For Sale"], summary: "", specs: "68 sqm", owner_name: "Secret", owner_mobile: "0917" });
+  assert.equal(d.title, "2BR Condo at Alto");
+  assert.match(d.slug, /-42$/);
+  assert.equal(d.type, "resale");
+  assert.equal(d.published, false);
+  assert.ok(!JSON.stringify(d).includes("Secret") && !JSON.stringify(d).includes("0917"));
+  assert.equal(draftListing({ id: 1, type: "Lot", status: ["For Rent"] }).type, "rental");
+});
+
+test("a Word file from blocks escapes what it's given", () => {
+  const x = newDocxXml({ title: "A & B <c>", blocks: [{ heading: "H" }, { text: "one **bold** two" }, { bullets: ["x"] }, { table: [["a", "b"], ["1"]] }] });
+  assert.match(x, /A &amp; B &lt;c&gt;/);
+  assert.match(x, /<w:b\/>.*bold/);
+  assert.match(x, /ListBullet/);
+  assert.equal((x.match(/<w:tc>/g) ?? []).length, 4); // the short row is filled out
+});
+
+test("a deck's words become text boxes over its picture", () => {
+  const zip = unzipSync(deckPptx([{ jpeg: new Uint8Array([255, 216, 255, 217]), boxes: [{ x: 100, y: 50, w: 800, h: 120, align: "center", lineHeight: 1.1, lines: [[{ text: "Alto <&> Lahug", font: "Bodoni Moda", px: 96, bold: true, color: "C49B4C", alpha: 0.5 }]] }] }], "T"));
+  const s = strFromU8(zip["ppt/slides/slide1.xml"]);
+  assert.match(s, /txBox="1"/);
+  assert.match(s, /Alto &lt;&amp;&gt; Lahug/);
+  assert.match(s, /sz="4800"/); // 96 px on a 1920 slide is 48 pt
+  assert.match(s, /algn="ctr"/);
+  assert.match(s, /<a:off x="635000" y="317500"\/>/);
+  assert.match(s, /<a:alpha val="50000"\/>/);
+});

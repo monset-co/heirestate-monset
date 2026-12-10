@@ -10,13 +10,16 @@
 //   POST /api/google/book        { title, start: "2026-11-20T14:00", end, allDay?, location?, guests?, notes?, color?, lead_id? }
 //   POST /api/google/update      { id, …the same fields }
 //   POST /api/google/cancel      { id }
+//   POST /api/google/slides      a PowerPoint (the body, ?name=…) → { link } to it as Google Slides
 // Email (read-only) is gmail.js, on the same connection.
 // Needs GOOGLE_CLIENT_ID (var) and GOOGLE_CLIENT_SECRET (secret).
 import { db } from "./supabase.js";
 import { b64u, notify, unb64u } from "./push.js";
 
-// Calendar to book; Gmail read-only for the Email page (gmail.js). Gmail is optional at consent.
-const SCOPES = "openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/gmail.readonly";
+// Calendar to book; Gmail read-only for the Email page (gmail.js); Drive, only the files the admin
+// itself makes there (drive.file: Mons's decks opened as Google Slides). Gmail and Drive are
+// optional at consent.
+const SCOPES = "openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file";
 const TZ = "Asia/Manila";
 const CAL = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 const json = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -200,8 +203,17 @@ export async function events(env, url) {
     timeZone: TZ,
   });
   const out = await google(env, `?${p}`);
-  return json({
-    events: out.items.map((e) => ({
+  return json({ events: out.items.map(shape) });
+}
+
+// one booking, as events() lists it (Mons changes one detail and keeps the rest)
+export async function one(env, id) {
+  if (!ID.test(id ?? "")) return null;
+  return shape(await google(env, `/${id}?timeZone=${TZ}`));
+}
+
+function shape(e) {
+  return {
       id: e.id,
       title: e.summary ?? "(no title)",
       start: e.start.dateTime ?? e.start.date,
@@ -217,8 +229,7 @@ export async function events(env, url) {
       guests: (e.attendees ?? []).filter((a) => !a.self).map((a) => ({ email: a.email, response: a.responseStatus })),
       lead_id: Number(e.extendedProperties?.private?.lead_id) || null,
       link: e.htmlLink,
-    })),
-  });
+  };
 }
 
 export async function book(req, env, me) {
@@ -259,6 +270,40 @@ export async function cancel(req, env) {
   if (!ID.test(id ?? "")) return json({ error: "No such booking" }, 400);
   await google(env, `/${id}?sendUpdates=all`, { method: "DELETE" });
   return json({ ok: true });
+}
+
+// A deck (admin/src/pptx.js) into the business Drive, converted to Google Slides, and shared with
+// whoever asked so it opens in their own Google account. Needs the drive.file permission: an
+// account connected before it was added says so, to be connected again.
+const MAX_DECK = 50 * 1048576;
+export async function slides(req, env, me) {
+  const name = String(new URL(req.url).searchParams.get("name") ?? "Presentation").replace(/[^\w .()&-]+/g, "_").slice(0, 120) || "Presentation";
+  const bytes = await req.arrayBuffer();
+  if (!bytes.byteLength || bytes.byteLength > MAX_DECK) return json({ error: "The deck is empty or over 50 MB" }, 400);
+  if (new Uint8Array(bytes, 0, 2).join() !== "80,75") return json({ error: "That isn't a PowerPoint file" }, 400); // a zip starts "PK"
+  const token = await access(env);
+  const boundary = `deck${crypto.randomUUID()}`;
+  const body = new Blob([
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, mimeType: "application/vnd.google-apps.presentation" })}\r\n--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.presentationml.presentation\r\n\r\n`,
+    bytes,
+    `\r\n--${boundary}--`,
+  ]);
+  const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` },
+    body,
+  });
+  const out = await r.json().catch(() => ({}));
+  if (r.status === 403 && /scope|insufficient/i.test(JSON.stringify(out)))
+    return json({ error: "The Google account was connected before Google Slides was added. On the Calendar page, disconnect Google and connect it again, allowing Google Drive." }, 409);
+  if (!r.ok) return json({ error: `Google Drive: ${out.error?.message ?? r.status}` }, 502);
+  // theirs to open and edit; a work email with no Google account just can't be added
+  await fetch(`https://www.googleapis.com/drive/v3/files/${out.id}/permissions?sendNotificationEmail=false`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ role: "writer", type: "user", emailAddress: me.email }),
+  }).catch(() => {});
+  return json({ link: out.webViewLink });
 }
 
 // A booking's notification reminders ("popup": its own, or the calendar's defaults) that fall due
