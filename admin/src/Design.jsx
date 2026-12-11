@@ -147,7 +147,12 @@ async function pictureOf(x, type) {
   try {
     return await raster(x, type);
   } catch {
-    return mounted(x, async (root) => drawPieces(await paint(root), measure(root), x, type));
+    try {
+      return await snapshot(x, type);
+    } catch (e) {
+      console.error("snapshot", e);
+      return mounted(x, async (root) => drawPieces(await paint(root), measure(root), x, type));
+    }
   }
 }
 // every page (a deck's slides, or the one design) as one PDF
@@ -416,16 +421,48 @@ async function layers(x) {
   return mounted(x, async (root) => {
     const boxes = measure(root);
     // the same slide with its words see-through: the picture under the text boxes
-    const bare = { ...x, url: svgUrl(x.html, `${x.css}\n.mons-canvas *,.mons-canvas *::before,.mons-canvas *::after{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important;caret-color:transparent!important}`, x.w, x.h) };
+    const bare = { ...x, url: svgUrl(x.html, `${x.css}\n${HIDE}`, x.w, x.h) };
     try {
       return { jpeg: new Uint8Array(await (await raster(bare, "image/jpeg")).arrayBuffer()), boxes };
     } catch {
-      // Safari: no picture of the slide, so it's built from shapes (paint)
-      return { shapes: await paint(root), boxes };
+      // Safari: the same picture painted by html2canvas-pro; failing that, the slide built from shapes
+      try {
+        return { jpeg: new Uint8Array(await (await snapshot(x, "image/jpeg", false)).arrayBuffer()), boxes };
+      } catch (e) {
+        console.error("snapshot", e);
+        return { shapes: await paint(root), boxes };
+      }
     } finally {
       URL.revokeObjectURL(bare.url);
     }
   });
+}
+
+// her words see-through: the picture under a PowerPoint's text boxes
+const HIDE = ".mons-canvas *,.mons-canvas *::before,.mons-canvas *::after{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important;caret-color:transparent!important}";
+
+// Safari's way to a picture of the design: html2canvas-pro paints the laid-out page onto a plain
+// canvas itself (no SVG), which Safari lets give its pixels back. The page is laid out in a hidden
+// frame that can't run anything (sandbox), from her HTML cleared of scripts (inert).
+async function snapshot(x, type, words = true) {
+  const { default: html2canvas } = await import("html2canvas-pro");
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-same-origin");
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.cssText = `position:fixed;left:-30000px;top:0;width:${x.w}px;height:${x.h}px;border:0;visibility:hidden`;
+  frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0}${x.css}${words ? "" : `\n${HIDE}`}</style></head><body><div class="mons-canvas">${inert(x.html)}</div></body></html>`;
+  const loaded = new Promise((ok) => (frame.onload = ok));
+  document.body.append(frame);
+  try {
+    await loaded;
+    const doc = frame.contentDocument;
+    await doc.fonts.ready;
+    await Promise.all([...doc.images].map((i) => i.decode().catch(() => {})));
+    const c = await html2canvas(doc.querySelector(".mons-canvas"), { scale: x.scale, width: x.w, height: x.h, backgroundColor: "#ffffff", logging: false, useCORS: false });
+    return await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("The design couldn't be saved. Try again."))), type, 0.92));
+  } finally {
+    frame.remove();
+  }
 }
 
 // the pieces (paint, measure) drawn on a plain canvas, which Safari lets give its pixels back
