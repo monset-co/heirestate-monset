@@ -35,9 +35,14 @@ const PX = 6350; // EMU per px of a 1920 × 1080 slide
 const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
 const ALIGN = { center: "ctr", right: "r", end: "r", justify: "just" };
 
+// what kind of type a font is, so a computer without it (PowerPoint on most PCs) stands in a serif
+// for a serif rather than Calibri for everything
+const SERIF = /bodoni|marcellus|playfair|cormorant|garamond|georgia|times|serif$|didot|baskerville|lora|libre caslon/i;
+const family = (f) => (!f ? "" : SERIF.test(f) && !/sans/i.test(f) ? ' pitchFamily="18" charset="0"' : ' pitchFamily="34" charset="0"');
+
 // one run of text: { text, font, px (size), bold, italic, color "RRGGBB", alpha 0–1, spacing px, underline }
 const runXml = (r) =>
-  `<a:r><a:rPr lang="en-PH" sz="${Math.max(100, Math.round(r.px * 50))}"${r.bold ? ' b="1"' : ""}${r.italic ? ' i="1"' : ""}${r.underline ? ' u="sng"' : ""}${r.spacing ? ` spc="${Math.round(r.spacing * 50)}"` : ""} dirty="0"><a:solidFill><a:srgbClr val="${r.color ?? "000000"}">${r.alpha != null && r.alpha < 1 ? `<a:alpha val="${Math.round(r.alpha * 100000)}"/>` : ""}</a:srgbClr></a:solidFill><a:latin typeface="${esc(r.font ?? "Calibri")}"/><a:cs typeface="${esc(r.font ?? "Calibri")}"/></a:rPr><a:t>${esc(r.text)}</a:t></a:r>`;
+  `<a:r><a:rPr lang="en-PH" sz="${Math.max(100, Math.round(r.px * 50))}"${r.bold ? ' b="1"' : ""}${r.italic ? ' i="1"' : ""}${r.underline ? ' u="sng"' : ""}${r.spacing ? ` spc="${Math.round(r.spacing * 50)}"` : ""} dirty="0"><a:solidFill><a:srgbClr val="${r.color ?? "000000"}">${r.alpha != null && r.alpha < 1 ? `<a:alpha val="${Math.round(r.alpha * 100000)}"/>` : ""}</a:srgbClr></a:solidFill><a:latin typeface="${esc(r.font ?? "Calibri")}"${family(r.font)}/><a:cs typeface="${esc(r.font ?? "Calibri")}"${family(r.font)}/></a:rPr><a:t>${esc(r.text)}</a:t></a:r>`;
 
 // a text box: { x, y, w, h (px), align, lineHeight (× the font size), lines: [[run…]…] }
 function boxXml(b, id) {
