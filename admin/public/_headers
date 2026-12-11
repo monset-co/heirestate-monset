@@ -1,3 +1,6 @@
+# The admin app (dist/admin). Inline styles and data: fonts are allowed for Mons's designs: their
+# downloads (PowerPoint, PDF, Google Slides) lay her HTML out in the page, and its look is all
+# <style> blocks, style attributes and embedded house fonts. Scripts stay 'self' only.
 # The admin app (dist/admin). It talks to Supabase (connect-src), shows photos through signed Supabase links and map tiles from OpenStreetMap (img-src), reads PDFs with pdf.js (its worker, and its WebAssembly image decoders) opens Office files in Microsoft's viewer and shows an email's own page from /api (frame-src).
 /*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
@@ -6,7 +9,7 @@
   X-Frame-Options: DENY
   X-Robots-Tag: noindex, nofollow
   Permissions-Policy: camera=(), microphone=(self), geolocation=(), payment=(), usb=()
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; frame-src 'self' https://view.officeapps.live.com; style-src 'self'; img-src 'self' data: blob: https://rqspfymfujfimljgilid.supabase.co https://tile.openstreetmap.org; font-src 'self'; connect-src 'self' https://rqspfymfujfimljgilid.supabase.co wss://rqspfymfujfimljgilid.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; frame-src 'self' https://view.officeapps.live.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://rqspfymfujfimljgilid.supabase.co https://tile.openstreetmap.org; font-src 'self' data:; connect-src 'self' https://rqspfymfujfimljgilid.supabase.co wss://rqspfymfujfimljgilid.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
