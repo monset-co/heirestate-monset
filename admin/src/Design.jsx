@@ -115,7 +115,17 @@ export async function raster({ url, w, h, scale }, type) {
   }
 }
 
-function save(blob, name) {
+// on a phone, the share sheet (Save to Files, PowerPoint, Google Slides, WhatsApp…), as long as the
+// tap still counts; else, and on a computer, a download
+async function save(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] }) && navigator.userActivation?.isActive !== false)
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (e) {
+      if (e.name === "AbortError") return; // they closed the sheet
+    }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -127,19 +137,28 @@ const base = (f) => f.name.replace(/\.html$/i, "");
 export async function downloadPng(file, made) {
   const d = made ?? (await build(file));
   // a deck downloads whole, as its PDF
-  if (d.slides) save(await pdfOf(d), `${base(file)}.pdf`);
-  else save(await raster(d, "image/png"), `${base(file)}.png`);
+  if (d.slides) await save(await pdfOf(d), `${base(file)}.pdf`);
+  else await save(await pictureOf(d, "image/png"), `${base(file)}.png`);
   if (!made) forget(d);
 }
-const jpegOf = async (d) => new Uint8Array(await (await raster(d, "image/jpeg")).arrayBuffer());
+const jpegOf = async (d) => new Uint8Array(await (await pictureOf(d, "image/jpeg")).arrayBuffer());
+// a picture of the design; where the browser won't picture it whole (Safari), drawn from its pieces
+async function pictureOf(x, type) {
+  try {
+    return await raster(x, type);
+  } catch {
+    return mounted(x, async (root) => drawPieces(await paint(root), measure(root), x, type));
+  }
+}
 // every page (a deck's slides, or the one design) as one PDF
 async function pdfOf(d) {
   const [pw, ph] = d.w === 794 ? [595.28, 841.89] : [d.w * 0.75, d.h * 0.75]; // A4, or 96 px to the inch
   const pages = await Promise.all((d.slides ?? [d]).map(async (x) => ({ jpeg: await jpegOf(x), px: x.w * x.scale, py: x.h * x.scale })));
   return new Blob([pages.length === 1 ? jpegPdf(pages[0].jpeg, pages[0].px, pages[0].py, pw, ph) : jpegsPdf(pages, pw, ph)], { type: "application/pdf" });
 }
+// the deck's files, handed back to DesignView to save (on a phone, after a fresh tap)
 async function downloadPdf(file, d) {
-  save(await pdfOf(d), `${base(file)}.pdf`);
+  return { blob: await pdfOf(d), name: `${base(file)}.pdf` };
 }
 // ── an editable PowerPoint: each slide's words as text boxes over a picture of the rest ─────────
 // The slide is laid out for real, off-screen and in its own shadow root (her styles stay inside
@@ -217,10 +236,168 @@ function inert(html) {
   for (const e of doc.querySelectorAll("*")) for (const a of [...e.attributes]) if (/^on/i.test(a.name) || /^\s*javascript:/i.test(a.value)) e.removeAttribute(a.name);
   return doc.body.innerHTML.replace(/@import[^;]*;?/gi, "").replace(/url\((?!\s*['"]?\s*data:)[^)]*\)/gi, "none");
 }
+// ── when the browser won't make a picture of the slide ─────────────────────────────────────────
+// Safari (every browser on an iPhone or iPad, the installed app included) refuses to let a canvas
+// that drew HTML give its pixels back. The slide is then rebuilt from PowerPoint's own pieces, read
+// off the laid-out page: each colour block, gradient and border a shape, each photo a picture
+// cropped as it shows. The words are text boxes either way.
+// ponytail: no ::before/::after boxes, filters, blend modes, rotations or radial gradients here;
+// those show only where the browser can draw the whole slide (Chrome or Edge on a computer)
+const layersOf = (v) => {
+  const out = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < v.length; i++) {
+    if (v[i] === "(") depth++;
+    else if (v[i] === ")") depth--;
+    else if (v[i] === "," && !depth) {
+      out.push(v.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  out.push(v.slice(from).trim());
+  return out.filter(Boolean);
+};
+const SIDES = { "to top": 0, "to top right": 45, "to right top": 45, "to right": 90, "to bottom right": 135, "to right bottom": 135, "to bottom": 180, "to bottom left": 225, "to left bottom": 225, "to left": 270, "to top left": 315, "to left top": 315 };
+function gradient(v) {
+  const m = v.match(/^(?:-webkit-)?linear-gradient\((.*)\)$/s);
+  if (!m) return null;
+  const args = layersOf(m[1]);
+  let angle = 180;
+  if (/^to /.test(args[0])) angle = SIDES[args.shift().replace(/\s+/g, " ")] ?? 180;
+  else if (/(deg|turn|rad|grad)$/.test(args[0])) {
+    const a = args.shift();
+    angle = a.endsWith("turn") ? parseFloat(a) * 360 : a.endsWith("grad") ? parseFloat(a) * 0.9 : a.endsWith("rad") ? (parseFloat(a) * 180) / Math.PI : parseFloat(a);
+  }
+  const stops = args.map((a) => {
+    const c = a.match(/^(rgba?\([^)]*\)|#[0-9a-f]{3,8}|transparent)\s*([\d.]+%)?/i);
+    return c && { ...(c[1] === "transparent" ? { color: "000000", alpha: 0 } : hex(c[1])), at: c[2] ? parseFloat(c[2]) / 100 : null };
+  });
+  if (stops.some((x) => !x) || stops.length < 2) return null;
+  stops.forEach((x, i) => (x.at ??= i / (stops.length - 1)));
+  return { angle, stops };
+}
+// where a whole picture of natural size nw × nh lands in a box (CSS object-fit / background-size)
+function place(box, nw, nh, fit, pos) {
+  let w = box.w;
+  let h = box.h;
+  const size = fit.trim().split(/\s+/);
+  if (fit === "cover" || fit === "contain" || fit === "scale-down") {
+    const k = fit === "cover" ? Math.max(box.w / nw, box.h / nh) : Math.min(box.w / nw, box.h / nh, fit === "scale-down" ? 1 : Infinity);
+    [w, h] = [nw * k, nh * k];
+  } else if (fit === "none" || fit === "auto" || fit === "auto auto") [w, h] = [nw, nh];
+  else if (fit !== "fill") {
+    const len = (v, full) => (!v || v === "auto" ? null : v.endsWith("%") ? (parseFloat(v) / 100) * full : parseFloat(v));
+    w = len(size[0], box.w);
+    h = len(size[1], box.h);
+    if (w == null && h == null) [w, h] = [nw, nh];
+    else if (w == null) w = (h * nw) / nh;
+    else if (h == null) h = (w * nh) / nw;
+  }
+  const [px = "50%", py = "50%"] = (pos || "50% 50%").split(/\s+/);
+  const at = (v, free) => (v.endsWith("%") ? (parseFloat(v) / 100) * free : parseFloat(v) || 0);
+  return { x: box.x + at(px, box.w - w), y: box.y + at(py, box.h - h), w, h };
+}
+const cut = (a, b) => {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  return { x, y, w: Math.min(a.x + a.w, b.x + b.w) - x, h: Math.min(a.y + a.h, b.y + b.h) - y };
+};
+// a photo's bytes as PowerPoint takes them (JPEG or PNG), and its size
+async function picture(src) {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const [, type, data] = src.match(/^data:([^;,]+)(?:;[^,]*)?,(.*)$/s) ?? [];
+  let bytes;
+  let ext;
+  if ((type === "image/jpeg" || type === "image/png") && /;base64,/.test(src)) {
+    bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    ext = type === "image/png" ? "png" : "jpeg";
+  } else {
+    // WebP and the rest: through a canvas, which a plain photo leaves readable
+    const c = Object.assign(document.createElement("canvas"), { width: img.naturalWidth, height: img.naturalHeight });
+    c.getContext("2d").drawImage(img, 0, 0);
+    const blob = await new Promise((ok) => c.toBlob(ok, "image/png"));
+    if (!blob) return null;
+    bytes = new Uint8Array(await blob.arrayBuffer());
+    ext = "png";
+  }
+  return { bytes, ext, nw: img.naturalWidth, nh: img.naturalHeight, img }; // img: already decoded, for drawPieces
+}
+export async function paint(root) {
+  const top = root.getBoundingClientRect();
+  const slide = { x: 0, y: 0, w: top.width, h: top.height };
+  const shapes = [];
+  const boxOf = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left - top.left, y: r.top - top.top, w: r.width, h: r.height };
+  };
+  // what the element's own and its ancestors' overflow let show, and how see-through it is
+  const seen = (el) => {
+    let clip = slide;
+    let opacity = 1;
+    for (let a = el; a && a !== root.parentNode; a = a.parentElement) {
+      const st = getComputedStyle(a);
+      opacity *= Number(st.opacity);
+      if (a !== el && st.overflow !== "visible") clip = cut(clip, boxOf(a));
+    }
+    return { clip, opacity };
+  };
+  for (const el of [root, ...root.querySelectorAll("*")]) {
+    const st = getComputedStyle(el);
+    if (st.display === "none" || st.visibility === "hidden" || /^(STYLE|SCRIPT|TITLE|BR)$/.test(el.tagName)) continue;
+    const box = boxOf(el);
+    if (box.w < 1 || box.h < 1) continue;
+    const { clip, opacity } = seen(el);
+    const show = cut(box, clip);
+    if (show.w < 1 || show.h < 1 || opacity <= 0.01) continue;
+    const radius = Math.min(parseFloat(st.borderTopLeftRadius) || 0, box.w / 2, box.h / 2);
+    const bg = hex(st.backgroundColor);
+    if (st.backgroundColor !== "transparent" && bg.alpha > 0.01) shapes.push({ kind: "rect", ...show, radius, fill: { ...bg, alpha: bg.alpha * opacity } });
+    // background layers, the last one painted first
+    for (const layer of layersOf(st.backgroundImage === "none" ? "" : st.backgroundImage).toReversed()) {
+      const g = gradient(layer);
+      if (g) {
+        shapes.push({ kind: "rect", ...show, radius, gradient: { ...g, stops: g.stops.map((x) => ({ ...x, alpha: (x.alpha ?? 1) * opacity })) } });
+        continue;
+      }
+      const src = layer.match(/^url\(["']?(data:[^"')]+)["']?\)$/)?.[1];
+      const pic = src && (await picture(src).catch(() => null));
+      if (!pic) continue;
+      const d = place(box, pic.nw, pic.nh, layersOf(st.backgroundSize)[0] ?? "auto", layersOf(st.backgroundPosition)[0]);
+      shapes.push({ kind: "pic", ...pic, d, v: cut(d, show), opacity });
+    }
+    if (el.tagName === "IMG" && el.currentSrc?.startsWith("data:")) {
+      const pic = await picture(el.currentSrc).catch(() => null);
+      if (pic) {
+        const d = place(box, pic.nw, pic.nh, st.objectFit, st.objectPosition);
+        shapes.push({ kind: "pic", ...pic, d, v: cut(d, show), opacity });
+      }
+    }
+    // each border side a thin bar
+    for (const [side, bar] of [
+      ["Top", (w) => ({ ...box, h: w })],
+      ["Bottom", (w) => ({ ...box, y: box.y + box.h - w, h: w })],
+      ["Left", (w) => ({ ...box, w })],
+      ["Right", (w) => ({ ...box, x: box.x + box.w - w, w })],
+    ]) {
+      const w = parseFloat(st[`border${side}Width`]);
+      const c = hex(st[`border${side}Color`]);
+      if (w > 0 && st[`border${side}Style`] !== "none" && c.alpha > 0.01) {
+        const b = cut(bar(w), clip);
+        if (b.w > 0 && b.h > 0) shapes.push({ kind: "rect", ...b, radius: 0, fill: { ...c, alpha: c.alpha * opacity } });
+      }
+    }
+  }
+  return shapes.filter((x) => x.kind !== "pic" || (x.v.w >= 1 && x.v.h >= 1));
+}
+
 let fontsIn;
-async function layers(x) {
+// the design laid out for real, off-screen in its own shadow root, for fn to read
+async function mounted(x, fn) {
   // her fonts, under the names she writes, for the measuring too
-  fontsIn ??= fonts().then((css) => document.head.append(Object.assign(document.createElement("style"), { textContent: css.replace(/^\*\{.*$/m, "") })));
+  fontsIn ??= fonts().then((css) => document.head.append(Object.assign(document.createElement("style"), { textContent: css })));
   await fontsIn;
   const host = Object.assign(document.createElement("div"), { inert: true });
   host.style.cssText = `position:fixed;left:-30000px;top:0;width:${x.w}px;height:${x.h}px;pointer-events:none`;
@@ -230,17 +407,98 @@ async function layers(x) {
   try {
     await document.fonts.ready;
     await Promise.all([...shadow.querySelectorAll("img")].map((i) => i.decode().catch(() => {})));
-    const boxes = measure(shadow.querySelector(".mons-canvas"));
-    // the same slide with its words see-through: the picture under the text boxes
-    const bare = { ...x, url: svgUrl(x.html, `${x.css}\n.mons-canvas *,.mons-canvas *::before,.mons-canvas *::after{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important;caret-color:transparent!important}`, x.w, x.h) };
-    try {
-      return { jpeg: await jpegOf(bare), boxes };
-    } finally {
-      URL.revokeObjectURL(bare.url);
-    }
+    return await fn(shadow.querySelector(".mons-canvas"));
   } finally {
     host.remove();
   }
+}
+async function layers(x) {
+  return mounted(x, async (root) => {
+    const boxes = measure(root);
+    // the same slide with its words see-through: the picture under the text boxes
+    const bare = { ...x, url: svgUrl(x.html, `${x.css}\n.mons-canvas *,.mons-canvas *::before,.mons-canvas *::after{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important;caret-color:transparent!important}`, x.w, x.h) };
+    try {
+      return { jpeg: new Uint8Array(await (await raster(bare, "image/jpeg")).arrayBuffer()), boxes };
+    } catch {
+      // Safari: no picture of the slide, so it's built from shapes (paint)
+      return { shapes: await paint(root), boxes };
+    } finally {
+      URL.revokeObjectURL(bare.url);
+    }
+  });
+}
+
+// the pieces (paint, measure) drawn on a plain canvas, which Safari lets give its pixels back
+const rgba = (c, a = 1) => `rgba(${parseInt(c.slice(0, 2), 16)},${parseInt(c.slice(2, 4), 16)},${parseInt(c.slice(4, 6), 16)},${a})`;
+async function drawPieces(shapes, boxes, { w, h, scale }, type) {
+  const c = Object.assign(document.createElement("canvas"), { width: w * scale, height: h * scale });
+  const ctx = c.getContext("2d");
+  ctx.scale(scale, scale);
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, w, h);
+  for (const sh of shapes) {
+    ctx.save();
+    if (sh.kind === "pic") {
+      const { d, v, img, nw, nh } = sh;
+      ctx.globalAlpha = sh.opacity;
+      ctx.drawImage(img, ((v.x - d.x) / d.w) * nw, ((v.y - d.y) / d.h) * nh, (v.w / d.w) * nw, (v.h / d.h) * nh, v.x, v.y, v.w, v.h);
+    } else {
+      if (sh.gradient) {
+        const t = (sh.gradient.angle * Math.PI) / 180;
+        const [dx, dy] = [Math.sin(t), -Math.cos(t)];
+        const half = (Math.abs(sh.w * dx) + Math.abs(sh.h * dy)) / 2;
+        const [cx, cy] = [sh.x + sh.w / 2, sh.y + sh.h / 2];
+        const g = ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
+        for (const s of sh.gradient.stops) g.addColorStop(Math.min(Math.max(s.at, 0), 1), rgba(s.color, s.alpha ?? 1));
+        ctx.fillStyle = g;
+      } else ctx.fillStyle = rgba(sh.fill.color, sh.fill.alpha ?? 1);
+      ctx.beginPath();
+      if (sh.radius > 0.5 && ctx.roundRect) ctx.roundRect(sh.x, sh.y, sh.w, sh.h, sh.radius);
+      else ctx.rect(sh.x, sh.y, sh.w, sh.h);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  // the words, wrapped to their box as the page had them
+  for (const b of boxes) {
+    let y = b.y;
+    for (const runs of b.lines) {
+      const size = Math.max(...runs.map((r) => r.px));
+      const lh = (b.lineHeight ?? 1.2) * size;
+      const words = runs.flatMap((r) => r.text.split(/(?<=\s)/).map((t) => ({ ...r, text: t })));
+      const font = (r) => `${r.italic ? "italic " : ""}${r.bold ? 700 : 400} ${r.px}px "${r.font}", sans-serif`;
+      const width = (r) => {
+        ctx.font = font(r);
+        if ("letterSpacing" in ctx) ctx.letterSpacing = `${r.spacing || 0}px`;
+        return ctx.measureText(r.text).width;
+      };
+      const rows = [[]];
+      let used = 0;
+      for (const wd of words) {
+        const ww = width(wd);
+        // a little slack: a line the page kept whole shouldn't break over a font's last pixels
+        if (used + ww > b.w * 1.08 && rows.at(-1).length) {
+          rows.push([]);
+          used = 0;
+        }
+        rows.at(-1).push({ ...wd, ww });
+        used += ww;
+      }
+      for (const row of rows) {
+        const total = row.reduce((t, r) => t + r.ww, 0) - (row.length ? width({ ...row.at(-1), text: row.at(-1).text }) - width({ ...row.at(-1), text: row.at(-1).text.trimEnd() }) : 0);
+        let x = b.align === "center" ? b.x + (b.w - total) / 2 : b.align === "right" || b.align === "end" ? b.x + b.w - total : b.x;
+        for (const r of row) {
+          width(r);
+          ctx.fillStyle = rgba(r.color ?? "14213A", r.alpha ?? 1);
+          ctx.textBaseline = "alphabetic";
+          ctx.fillText(r.text, x, y + (lh - size) / 2 + size * 0.8);
+          x += r.ww;
+        }
+        y += lh;
+      }
+    }
+  }
+  return new Promise((ok, no) => c.toBlob((blob) => (blob ? ok(blob) : no(new Error("The design couldn't be saved. Try again."))), type, 0.92));
 }
 const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 async function pptxOf(file, d) {
@@ -250,7 +508,7 @@ async function pptxOf(file, d) {
   return new Blob([deckPptx(slides, base(file))], { type: PPTX });
 }
 async function downloadPptx(file, d) {
-  save(await pptxOf(file, d), `${base(file)}.pptx`);
+  return { blob: await pptxOf(file, d), name: `${base(file)}.pptx` };
 }
 // the same file into the business Google Drive as Google Slides (google.js slides), opened in a new tab
 async function toGoogleSlides(file, d) {
@@ -279,6 +537,7 @@ export function DesignView({ file, onClose }) {
   const [d, setD] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [ready, setReady] = useState(null); // { blob, name } made on a phone, waiting for a tap to save
   useEffect(() => {
     let made;
     build(file).then((x) => setD((made = x)), (e) => setError(e.message || "The design couldn't be drawn"));
@@ -287,8 +546,11 @@ export function DesignView({ file, onClose }) {
   const go = (kind, fn) => async () => {
     setBusy(kind);
     setError("");
+    setReady(null);
     try {
-      await fn(file, d);
+      const out = await fn(file, d);
+      // a phone's share sheet needs a fresh tap: building the file may have outlasted this one
+      if (out) matchMedia("(pointer: coarse)").matches && !navigator.userActivation?.isActive ? setReady(out) : await save(out.blob, out.name);
     } catch (e) {
       setError(e.message);
     }
@@ -314,6 +576,11 @@ export function DesignView({ file, onClose }) {
               </li>
             ))}
           </ol>
+        )}
+        {ready && (
+          <button type="button" className={`${btn} w-full justify-center`} onClick={() => save(ready.blob, ready.name).then(() => setReady(null))}>
+            <Download className="size-4" aria-hidden /> Save {ready.name}
+          </button>
         )}
         <div className="flex flex-wrap gap-2">
           {d?.slides ? (

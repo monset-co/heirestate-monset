@@ -53,3 +53,28 @@ test("a deck's words become text boxes over its picture", () => {
   assert.match(s, /<a:off x="635000" y="317500"\/>/);
   assert.match(s, /<a:alpha val="50000"\/>/);
 });
+
+test("a slide the browser couldn't picture is built from shapes and cropped photos", () => {
+  const png = new Uint8Array([137, 80, 78, 71]);
+  const zip = unzipSync(
+    deckPptx([
+      {
+        shapes: [
+          { kind: "rect", x: 0, y: 0, w: 1920, h: 1080, radius: 0, fill: { color: "F6F1E8", alpha: 1 } },
+          { kind: "pic", bytes: png, ext: "png", d: { x: -100, y: 0, w: 2120, h: 1080 }, v: { x: 0, y: 0, w: 1920, h: 1080 }, opacity: 1 },
+          { kind: "rect", x: 0, y: 600, w: 1920, h: 480, radius: 24, gradient: { angle: 180, stops: [{ color: "000000", alpha: 0, at: 0 }, { color: "000000", alpha: 0.6, at: 1 }] } },
+        ],
+        boxes: [{ x: 100, y: 800, w: 900, h: 120, align: "left", lines: [[{ text: "Alto", px: 96, color: "FFFFFF" }]] }],
+      },
+    ])
+  );
+  const s = strFromU8(zip["ppt/slides/slide1.xml"]);
+  const rels = strFromU8(zip["ppt/slides/_rels/slide1.xml.rels"]);
+  assert.ok(zip["ppt/media/s1-1.png"]);
+  assert.match(rels, /media\/s1-1\.png/);
+  assert.match(s, /<a:srcRect l="4717" t="0" r="4717" b="0"\/>/); // the photo's overhang cut off both sides
+  assert.match(s, /<a:lin ang="5400000"/); // top to bottom
+  assert.match(s, /prst="roundRect"/);
+  assert.ok(s.indexOf("Photo 3") < s.indexOf("txBox")); // words above the pieces
+  assert.match(strFromU8(zip["[Content_Types].xml"]), /Extension="png"/);
+});

@@ -48,11 +48,31 @@ function boxXml(b, id) {
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Text ${id - 1}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.round(b.x * PX)}" y="${Math.round(b.y * PX)}"/><a:ext cx="${Math.max(PX, Math.round(b.w * PX))}" cy="${Math.max(PX, Math.round(b.h * PX))}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody></p:sp>`;
 }
 
+// a slide built from pieces (Design.jsx paint, where the browser can't picture it): colour blocks,
+// gradients and border bars as shapes, photos as pictures cropped to what showed
+const clr = (c, a) => `<a:srgbClr val="${c ?? "000000"}">${a != null && a < 1 ? `<a:alpha val="${Math.round(Math.max(0, a) * 100000)}"/>` : ""}</a:srgbClr>`;
+const at = (b) => `<a:xfrm><a:off x="${Math.round(b.x * PX)}" y="${Math.round(b.y * PX)}"/><a:ext cx="${Math.max(1, Math.round(b.w * PX))}" cy="${Math.max(1, Math.round(b.h * PX))}"/></a:xfrm>`;
+function shapeXml(sh, id, rid) {
+  if (sh.kind === "pic") {
+    const { d, v } = sh;
+    const k = (n) => Math.round(n * 100000);
+    const crop = `l="${k((v.x - d.x) / d.w)}" t="${k((v.y - d.y) / d.h)}" r="${k((d.x + d.w - v.x - v.w) / d.w)}" b="${k((d.y + d.h - v.y - v.h) / d.h)}"`;
+    return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Photo ${id}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rid}">${sh.opacity < 1 ? `<a:alphaModFix amt="${k(sh.opacity)}"/>` : ""}</a:blip><a:srcRect ${crop}/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${at(v)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
+  }
+  const fill = sh.gradient
+    ? `<a:gradFill rotWithShape="1"><a:gsLst>${sh.gradient.stops.map((g) => `<a:gs pos="${Math.round(Math.min(Math.max(g.at, 0), 1) * 100000)}">${clr(g.color, g.alpha)}</a:gs>`).join("")}</a:gsLst><a:lin ang="${Math.round((((sh.gradient.angle - 90) % 360) + 360) % 360) * 60000}" scaled="0"/></a:gradFill>`
+    : `<a:solidFill>${clr(sh.fill.color, sh.fill.alpha)}</a:solidFill>`;
+  const round = sh.radius > 0.5 ? `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${Math.round(Math.min(sh.radius / Math.min(sh.w, sh.h), 0.5) * 100000)}"/></a:avLst></a:prstGeom>` : '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Shape ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${at(sh)}${round}${fill}<a:ln><a:noFill/></a:ln></p:spPr></p:sp>`;
+}
+
 /** slides: [{ jpeg: Uint8Array (the slide without its words), boxes: [text box…] }], in order. Returns the .pptx bytes. */
 export function deckPptx(slides, title = "Presentation") {
+  // a slide without a picture of itself (jpeg) carries shapes, and its photos as media of its own
+  const media = slides.map((sl, k) => (sl.shapes ?? []).filter((x) => x.kind === "pic").map((x, j) => ({ x, name: `s${k + 1}-${j + 1}.${x.ext}` })));
   const n = slides.length;
   const files = {
-    "[Content_Types].xml": `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/ppt/presentation.xml" ContentType="${CT}.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="${CT}.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="${CT}.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${slides.map((_, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="${CT}.slide+xml"/>`).join("")}</Types>`,
+    "[Content_Types].xml": `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Override PartName="/ppt/presentation.xml" ContentType="${CT}.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="${CT}.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="${CT}.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${slides.map((_, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="${CT}.slide+xml"/>`).join("")}</Types>`,
     "_rels/.rels": `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="ppt/presentation.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`,
     "docProps/core.xml": `${head}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${esc(title)}</dc:title><dc:creator>Heir Estates</dc:creator></cp:coreProperties>`,
     "ppt/presentation.xml": `${head}<p:presentation ${NS}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 3}"/>`).join("")}</p:sldIdLst><p:sldSz cx="${W}" cy="${H}"/><p:notesSz cx="${H}" cy="${W}"/></p:presentation>`,
@@ -65,12 +85,22 @@ export function deckPptx(slides, title = "Presentation") {
   };
   slides.forEach((sl, k) => {
     const i = k + 1;
-    // the picture as the slide's background: out of the way of a click, and kept by Google Slides
-    const bg = '<p:bg><p:bgPr><a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="rId2"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>';
-    files[`ppt/slides/slide${i}.xml`] = `${head}<p:sld ${NS}><p:cSld>${bg}<p:spTree>${group}${(sl.boxes ?? []).map((b, j) => boxXml(b, j + 2)).join("")}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
-    files[`ppt/slides/_rels/slide${i}.xml.rels`] = rels([["rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"], ["rId2", "image", `../media/slide${i}.jpeg`]]);
+    const pics = media[k];
+    if (sl.jpeg) {
+      // the picture as the slide's background: out of the way of a click, and kept by Google Slides
+      const bg = '<p:bg><p:bgPr><a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="rId2"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>';
+      files[`ppt/slides/slide${i}.xml`] = `${head}<p:sld ${NS}><p:cSld>${bg}<p:spTree>${group}${(sl.boxes ?? []).map((b, j) => boxXml(b, j + 2)).join("")}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
+      files[`ppt/slides/_rels/slide${i}.xml.rels`] = rels([["rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"], ["rId2", "image", `../media/slide${i}.jpeg`]]);
+    } else {
+      let id = 2;
+      let p = 0;
+      const parts = (sl.shapes ?? []).map((sh) => shapeXml(sh, id++, sh.kind === "pic" ? `rId${2 + p++}` : null));
+      files[`ppt/slides/slide${i}.xml`] = `${head}<p:sld ${NS}><p:cSld><p:spTree>${group}${parts.join("")}${(sl.boxes ?? []).map((b) => boxXml(b, id++)).join("")}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
+      files[`ppt/slides/_rels/slide${i}.xml.rels`] = rels([["rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"], ...pics.map((m, n) => [`rId${2 + n}`, "image", `../media/${m.name}`])]);
+    }
   });
   const out = Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)]));
-  slides.forEach((sl, i) => (out[`ppt/media/slide${i + 1}.jpeg`] = [sl.jpeg, { level: 0 }])); // already compressed
+  slides.forEach((sl, i) => sl.jpeg && (out[`ppt/media/slide${i + 1}.jpeg`] = [sl.jpeg, { level: 0 }])); // already compressed
+  media.flat().forEach((m) => (out[`ppt/media/${m.name}`] = [m.x.bytes, { level: 0 }]));
   return zipSync(out);
 }
