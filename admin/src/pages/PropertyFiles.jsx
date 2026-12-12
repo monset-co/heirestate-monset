@@ -6,7 +6,7 @@ import { Check, Download, ImagePlus, Tag, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { supabase, run } from "../supabase";
 import { toast } from "../motion";
-import { ErrorNote, Modal, ask, btn, btnGhost, resign } from "../ui";
+import { ErrorNote, Modal, ask, btn, btnGhost, resign, deleteWithUndo, putBack } from "../ui";
 import { BUCKET, FileIt, WITH_PROPERTY, addToLibrary, signed } from "./Library";
 import { ICON, Viewer, kindOf, size } from "./FilesTab";
 import { shrink } from "./PhotosTab";
@@ -69,15 +69,15 @@ export default function PropertyFiles({ inventoryId, listingId }) {
     }
   }
 
-  async function remove(f) {
-    if (!(await ask({ title: `Delete “${f.file_name}”?`, body: "It's gone for the whole team, from the Library too. It can't be undone.", yes: "Delete", danger: true }))) return;
-    try {
-      await run(supabase.from("library_files").delete().eq("id", f.id));
-      setFiles((fs) => fs.filter((x) => x.id !== f.id)); // gone from the list, whatever storage says next
-      await supabase.storage.from(BUCKET).remove([f.file_path]);
-    } catch (err) {
-      setError(err.message);
-    }
+  function remove(f) {
+    deleteWithUndo(`“${f.file_name}” deleted`, {
+      hide: () => setFiles((fs) => fs.filter((x) => x.id !== f.id)),
+      restore: () => setFiles(putBack(f)),
+      commit: async () => {
+        await run(supabase.from("library_files").delete().eq("id", f.id));
+        await supabase.storage.from(BUCKET).remove([f.file_path]);
+      },
+    });
   }
 
   const small = "press grid size-8 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg";

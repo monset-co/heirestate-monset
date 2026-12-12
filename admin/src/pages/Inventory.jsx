@@ -17,7 +17,7 @@ import { m as motion } from "motion/react";
 import { createPortal } from "react-dom";
 import { Suspense, lazy, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { supabase, run, every } from "../supabase";
+import { supabase, run, every, PHOTOS } from "../supabase";
 import { api } from "../api";
 import { SkeletonRows, spring, toast } from "../motion";
 import { Badge, Empty, ErrorNote, Field, Modal, PageHeader, TabPanel, Tabs, btn, btnDanger, btnGhost, card, input, th, Select, ask, ShareButton, useDismiss, useStored, useLeaveGuard } from "../ui";
@@ -928,6 +928,29 @@ function PropertyForm({ row, onSaved, onCancel, buildings = [], owners = [] }) {
 // A property put on the websites: a draft listing made from it, opened in Listings to check, add
 // photos and publish. It takes the public facts only (never the owner, the codes or the notes), and
 // the same property made twice opens the listing already made (its address ends in the id).
+// The property's team photos, oldest first, copied into its new listing (they're private until it's
+// published, and can be removed or reordered there). A photo that won't copy is skipped, not fatal.
+async function copyPhotos(inventoryId, listingId) {
+  const photos = await run(supabase.from("library_files").select("file_path").eq("inventory_id", inventoryId).eq("shelf", "photos").order("created_at")).catch(() => []);
+  let sort = 0;
+  for (const p of photos) {
+    const key = `${listingId}/${crypto.randomUUID()}.${p.file_path.split(".").pop()}`;
+    try {
+      const blob = await run(supabase.storage.from(BUCKET).download(p.file_path));
+      await run(supabase.storage.from(PHOTOS).upload(key, blob, { contentType: blob.type || "image/webp" }));
+      try {
+        await run(supabase.from("listing_photos").insert({ listing_id: listingId, storage_key: key, sort: sort++ }));
+      } catch (e) {
+        await supabase.storage.from(PHOTOS).remove([key]); // no file without its row
+        throw e;
+      }
+    } catch {
+      // skipped
+    }
+  }
+  return sort;
+}
+
 function ToListing({ row: r }) {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
@@ -956,12 +979,13 @@ function ToListing({ row: r }) {
         .select("id")
         .single()
     );
-    toast("Draft listing made: nothing shows on the sites until it's published. Add its photos, then check Details.");
+    const copied = await copyPhotos(r.id, l.id);
+    toast(`Draft listing made${copied ? ` with its ${copied === 1 ? "photo" : `${copied} photos`}` : ""}. Nothing shows on the sites until it's published.`);
     navigate(`/listings/${l.id}?tab=Photos`);
   }
   return (
     <button type="button" className={btnGhost} onClick={go} disabled={busy}>
-      <Globe className="size-4" aria-hidden /> {busy ? "Making…" : "Put on the websites"}
+      <Globe className="size-4" aria-hidden /> {busy ? "Making the draft…" : "Put on the websites"}
     </button>
   );
 }

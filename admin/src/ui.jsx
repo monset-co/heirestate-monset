@@ -596,3 +596,37 @@ export const resign = (bucket, path, done) => (e) => {
     .createSignedUrl(path, 3600)
     .then(({ data }) => data && done(data.signedUrl));
 };
+
+// Delete with Undo instead of "Are you sure?": gone from the list at once, really deleted when the
+// toast goes (6 s), or at once if the page is closed first. A delete that fails puts it back.
+const pending = new Set();
+addEventListener("pagehide", () => pending.forEach((go) => go()));
+export function deleteWithUndo(text, { hide, restore, commit }) {
+  let state = "waiting";
+  const go = () => {
+    if (state !== "waiting") return;
+    state = "done";
+    pending.delete(go);
+    commit().catch((e) => {
+      restore();
+      toast(`It couldn't be deleted: ${e.message}`, { error: true });
+    });
+  };
+  hide();
+  pending.add(go);
+  toast(text, {
+    ms: 6000,
+    action: {
+      label: "Undo",
+      run: () => {
+        if (state !== "waiting") return;
+        state = "undone";
+        pending.delete(go);
+        restore();
+      },
+    },
+  });
+  setTimeout(go, 6000);
+}
+// a deleted row back in its place: newest first, as the lists show them
+export const putBack = (f) => (fs) => [f, ...(fs ?? []).filter((x) => x.id !== f.id)].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));

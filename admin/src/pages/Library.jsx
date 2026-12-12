@@ -7,7 +7,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
 import { Live, LiveLi, SkeletonRows, toast } from "../motion";
-import { Empty, ErrorNote, Modal, PageHeader, Select, ask, btn, btnGhost, card, input } from "../ui";
+import { Empty, ErrorNote, Modal, PageHeader, Select, ask, btn, btnGhost, card, input, deleteWithUndo, putBack } from "../ui";
 import { ago } from "../crm";
 import { TAG_GROUPS } from "../doctags";
 import { ICON, Viewer, kindOf, size } from "./FilesTab";
@@ -250,17 +250,16 @@ export default function Library({ shelf }) {
     }
   }
 
-  async function remove(f) {
-    if (!(await ask({ title: `Delete “${f.file_name}”?`, body: "It's gone for the whole team. It can't be undone.", yes: "Delete", danger: true }))) return;
-    try {
+  function remove(f) {
+    deleteWithUndo(`“${f.file_name}” deleted`, {
+      hide: () => setFiles((fs) => fs.filter((x) => x.id !== f.id)),
+      restore: () => setFiles(putBack(f)),
       // the row first: if the file then can't go, it's only an unseen leftover, not a broken entry
-      await run(supabase.from("library_files").delete().eq("id", f.id));
-      setFiles((fs) => fs.filter((x) => x.id !== f.id)); // gone from the list, whatever storage says next
-      await supabase.storage.from(BUCKET).remove([f.file_path]);
-      toast("File deleted");
-    } catch (err) {
-      setError(err.message);
-    }
+      commit: async () => {
+        await run(supabase.from("library_files").delete().eq("id", f.id));
+        await supabase.storage.from(BUCKET).remove([f.file_path]);
+      },
+    });
   }
 
   const typed = useDeferredValue(q);

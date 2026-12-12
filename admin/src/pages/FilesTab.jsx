@@ -5,7 +5,7 @@ import { CircleCheck, CircleDot, CircleX, Circle, Download, FileText, FileImage,
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { supabase, run } from "../supabase";
 import { Live, LiveLi, SkeletonRows, toast } from "../motion";
-import { Empty, ErrorNote, btnGhost, card, input, Select, ask } from "../ui";
+import { Empty, ErrorNote, btnGhost, card, input, Select, ask, deleteWithUndo, putBack } from "../ui";
 import { CHECKLIST, FOLDERS, ON_THE_CLOCK, PAPERS_DAYS, ago, papersDue } from "../crm";
 import { parseCsv } from "../csv";
 
@@ -113,16 +113,15 @@ export default function FilesTab({ leadId, lead, onChecked }) {
     }
   }
 
-  async function remove(f) {
-    if (!(await ask({ title: `Delete “${f.file_name}”?`, body: "It can't be undone.", yes: "Delete", danger: true }))) return;
-    try {
-      await run(supabase.from("lead_files").delete().eq("id", f.id));
-      await supabase.storage.from(FILES).remove([f.file_path]);
-      setFiles((fs) => fs.filter((x) => x.id !== f.id));
-      toast("File deleted");
-    } catch (err) {
-      setError(err.message);
-    }
+  function remove(f) {
+    deleteWithUndo(`“${f.file_name}” deleted`, {
+      hide: () => setFiles((fs) => fs.filter((x) => x.id !== f.id)),
+      restore: () => setFiles(putBack(f)),
+      commit: async () => {
+        await run(supabase.from("lead_files").delete().eq("id", f.id));
+        await supabase.storage.from(FILES).remove([f.file_path]);
+      },
+    });
   }
 
   async function view(f, present = false) {
