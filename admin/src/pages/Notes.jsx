@@ -11,7 +11,7 @@ import { supabase, run, every } from "../supabase";
 import { useMe } from "../me";
 import { api } from "../api";
 import { Live, LiveLi, SkeletonRows, spring, toast } from "../motion";
-import { ErrorNote, PageHeader, Select, ask, input } from "../ui";
+import { ErrorNote, PageHeader, Select, ask, input, deleteWithUndo, putBack } from "../ui";
 import { Pad, over, useGrip } from "./StickyNotes";
 
 const TASK = "id, body, color, private, assignee, due_on, urgent, done_at, lead_id, created_by, created_at, lead:leads(id, name)";
@@ -88,27 +88,13 @@ export default function Notes() {
     toast(col === MINE ? "Moved to your notes" : col === ANYONE ? "Up for grabs" : `Given to ${who}`);
   }
 
-  // binned at once; Undo puts the same note back
-  async function throwAway(t) {
-    setTasks((ts) => ts.filter((x) => x.id !== t.id));
-    try {
-      await run(supabase.from("tasks").delete().eq("id", t.id));
-      const { id, lead, ...rest } = t;
-      toast("Note in the bin", {
-        ms: 6000,
-        action: {
-          label: "Undo",
-          run: () =>
-            run(supabase.from("tasks").insert(rest).select(TASK).single()).then(
-              (back) => setTasks((ts) => [back, ...(ts ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at))),
-              (err) => setError(err.message)
-            ),
-        },
-      });
-    } catch (err) {
-      setTasks((ts) => [t, ...(ts ?? [])]);
-      setError(err.message);
-    }
+  // binned with Undo: really deleted when the toast goes, so Undo keeps the same note and its author
+  function throwAway(t) {
+    deleteWithUndo("Note in the bin", {
+      hide: () => setTasks((ts) => ts.filter((x) => x.id !== t.id)),
+      restore: () => setTasks(putBack(t)),
+      commit: () => run(supabase.from("tasks").delete().eq("id", t.id)),
+    });
   }
 
   return (

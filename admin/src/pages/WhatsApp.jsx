@@ -271,7 +271,7 @@ function Media({ m, leadId }) {
       const u = URL.createObjectURL(await fetchMedia());
       if (image) return setUrl(u);
       Object.assign(document.createElement("a"), { href: u, download: m.media_name ?? `whatsapp-${m.type}` }).click();
-      setTimeout(() => URL.revokeObjectURL(u), 1000);
+      setTimeout(() => URL.revokeObjectURL(u), 60e3); // Safari asks "Download?" first
     } catch (e) {
       setError(e.message);
     }

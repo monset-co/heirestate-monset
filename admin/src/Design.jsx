@@ -38,6 +38,7 @@ const BUCKET = { upload: UPLOADS, listing: "listing-photos", library: "library" 
 let fontCss;
 async function fonts() {
   fontCss ??= (async () => {
+    let missed = false;
     const rules = [...document.styleSheets]
       .flatMap((s) => {
         try {
@@ -55,13 +56,14 @@ async function fonts() {
         const data = await got(new URL(url, r.parentStyleSheet.href ?? location.href))
           .then((x) => x.blob())
           .then(dataUrl)
-          .catch(() => null);
+          .catch(() => ((missed = true), null));
         if (!data) return "";
         const family = r.style.fontFamily.replace(/["']/g, "").replace(/ Variable$/, "");
         const range = r.style.getPropertyValue("unicode-range");
         return `@font-face{font-family:"${family}";font-style:${r.style.fontStyle || "normal"};font-weight:${r.style.fontWeight || "400"};src:url(${data}) format("woff2");${range ? `unicode-range:${range};` : ""}}`;
       })
     );
+    if (missed) fontCss = undefined; // this export goes without that face; the next one tries it again
     return faces.join("\n");
   })().catch((e) => {
     fontCss = undefined; // a network blip isn't kept: the next try fetches again

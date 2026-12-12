@@ -1860,20 +1860,37 @@ export async function undo(req, env, me, token) {
   const c = Number.isInteger(index) ? m?.changes?.[index] : null;
   if (!c?.undo?.length) return json({ error: "That one can't be undone from here" }, 404);
   if (c.undone) return json({ error: `${c.undone} already undid it` }, 409);
+  // steps undone on an earlier try are kept (undo_done), so pressing Undo again finishes the rest
+  // instead of tripping over the first step it already did
+  const done = new Set(c.undo_done ?? []);
+  let missed = 0;
+  let failed = null;
   try {
-    for (const s of c.undo) {
-      if (!UNDOABLE.includes(s.table) || !Number.isInteger(s.id)) continue;
-      // no row back: someone already removed it, or this person may not change it
+    for (const [i, s] of c.undo.entries()) {
+      if (done.has(i)) continue;
+      if (!UNDOABLE.includes(s.table) || !Number.isInteger(s.id)) {
+        done.add(i);
+        continue;
+      }
       const hit = s.del ? await u.remove(`${s.table}?id=eq.${s.id}`) : s.set ? await u.update(`${s.table}?id=eq.${s.id}`, s.set) : [];
-      if (!hit?.length) return json({ error: "It couldn't be undone: it was already changed or removed, or it's not yours to change" }, 409);
-      if (s.del && s.bucket && s.path) await drafts.storage(env, token, s.bucket, s.path, { method: "DELETE" }).catch(() => {});
+      // a row to remove that's already gone is undone all the same; fields that can't be put back
+      // (changed since, or not theirs to change) stay to try again
+      if (!hit?.length && !s.del) {
+        missed++;
+        continue;
+      }
+      done.add(i);
+      if (hit?.length && s.del && s.bucket && s.path) await drafts.storage(env, token, s.bucket, s.path, { method: "DELETE" }).catch(() => {});
     }
   } catch (e) {
     console.error("mons undo", e);
-    return json({ error: `It couldn't be undone: ${dbSaid(e).message}` }, 502);
+    failed = e;
   }
-  const changes = m.changes.map((x, i) => (i === index ? { ...x, undone: me.admin.name } : x));
+  const all = done.size === c.undo.length;
+  const changes = m.changes.map((x, i) => (i === index ? { ...x, undo_done: [...done], ...(all && { undone: me.admin.name }) } : x));
   await db(env).update(`mons_messages?id=eq.${m.id}`, { changes });
+  if (failed) return json({ error: `It couldn't all be undone: ${dbSaid(failed).message}. Press Undo again to finish.`, changes }, 502);
+  if (!all) return json({ error: `${missed === c.undo.length ? "It" : `${missed} of ${c.undo.length} parts`} couldn't be undone: changed since, or not yours to change`, changes }, 409);
   return json({ changes });
 }
 

@@ -108,6 +108,10 @@ export function Modal({ open, onClose, title, children, guard = true }) {
     }
     if (!open && d.open) d.close();
   }, [open]);
+  // a guard turned on again (Edit pressed once more) starts clean
+  useEffect(() => {
+    dirty.current = false;
+  }, [guard]);
   async function close() {
     if (guard && dirty.current && !(await ask({ title: "Discard your changes?", body: "What you typed here isn't saved yet.", yes: "Discard", no: "Keep editing", danger: true }))) return;
     onClose();
@@ -606,10 +610,12 @@ addEventListener("pagehide", flush);
 document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flush());
 export function deleteWithUndo(text, { hide, restore, commit }) {
   let state = "waiting";
+  let close = () => {};
   const go = () => {
     if (state !== "waiting") return;
     state = "done";
     pending.delete(go);
+    close(); // sent early (the app put away): its Undo can't work any more, so it goes too
     commit().catch((e) => {
       restore();
       toast(`It couldn't be deleted: ${e.message}`, { error: true });
@@ -617,7 +623,7 @@ export function deleteWithUndo(text, { hide, restore, commit }) {
   };
   hide();
   pending.add(go);
-  toast(text, {
+  close = toast(text, {
     ms: 6000,
     action: {
       label: "Undo",

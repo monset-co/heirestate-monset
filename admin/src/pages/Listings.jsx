@@ -59,14 +59,15 @@ export default function Listings() {
           label: "Undo",
           // only if it's still what this change made it: a later change stays
           run: () =>
-            run(supabase.from("listings").update({ status: l.status }).eq("id", l.id).eq("status", status)).then(
-              () => setList((ls) => ls.map((x) => (x.id === l.id && x.status === status ? { ...x, status: l.status } : x))),
+            run(supabase.from("listings").update({ status: l.status }).eq("id", l.id).eq("status", status).select("id")).then(
+              (back) => back.length ? setList((ls) => ls.map((x) => (x.id === l.id && x.status === status ? { ...x, status: l.status } : x))) : toast("Someone changed it since: it stays as they left it"),
               (e) => toast(e.message, { error: true })
             ),
         },
       });
     } catch (e) {
-      put(l.status);
+      // back to how it was, unless a later pick has already changed it
+      setList((ls) => ls.map((x) => (x.id === l.id && x.status === status ? { ...x, status: l.status } : x)));
       toast(e.message, { error: true });
     }
   }

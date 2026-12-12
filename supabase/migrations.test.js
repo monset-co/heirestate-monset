@@ -248,6 +248,10 @@ await fails(() => agent(`insert into mons_messages (body, proposals) values ('x'
 await fails(() => agent("update mons_messages set tokens = 0"), /permission denied/);
 await fails(() => agent("delete from mons_messages"), /permission denied/);
 assert.equal((await admin("select count(*)::int n from mons_messages"))[0].n, 1, "the team reads the chat");
+await admin("insert into mons_messages (body, thread) values ('just me', 'heirestates.fh@gmail.com')");
+await fails(() => agent("insert into mons_messages (body, thread) values ('in hers', 'heirestates.fh@gmail.com')"), /row-level security/);
+assert.equal((await agent("select count(*)::int n from mons_messages"))[0].n, 1, "a private chat is its owner's alone");
+await db.query("delete from mons_messages where thread is not null");
 
 // the emailed code counts only for the account it was sent to
 await db.exec(`insert into second_factor (session_id, email, verified_at) values ('00000000-0000-4000-8000-000000000009', 'agent@example.com', now())`);
@@ -282,9 +286,9 @@ assert.equal((await admin("select count(*)::int n from push_subscriptions"))[0].
 await fails(() => admin("insert into push_subscriptions (endpoint, email, p256dh, auth) values ('https://fcm.googleapis.com/fcm/send/x', 'agent@example.com', 'k', 'a')"), /row-level security/);
 await fails(() => agent("insert into push_subscriptions (endpoint, p256dh, auth) values ('https://evil.example/x', 'k', 'a')"), /push_service/);
 
-// documents and presentations: the team's, on one of the two shelves
+// documents, presentations and property photos: the team's, on one of the three shelves
 await admin("insert into library_files (shelf, file_path, file_name) values ('presentations', 'presentations/x-deck.pdf', 'deck.pdf')");
-await fails(() => admin("insert into library_files (shelf, file_path, file_name) values ('photos', 'photos/x.jpg', 'x.jpg')"), /check constraint/);
+await fails(() => admin("insert into library_files (shelf, file_path, file_name) values ('music', 'music/x.mp3', 'x.mp3')"), /check constraint/);
 assert.equal((await stranger("select count(*)::int n from library_files"))[0].n, 0);
 
 // the bell: each admin's own alerts only

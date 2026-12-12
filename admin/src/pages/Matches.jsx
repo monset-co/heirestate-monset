@@ -35,7 +35,7 @@ const CRITERIA = [
 ];
 const START = { "pre-selling": ["Pre-selling"], rentals: ["For Rent", "Rented"], brokerage: ["For Sale", "For Assume"] };
 
-export default function Matches({ lead }) {
+export default function Matches({ lead, onSaved }) {
   const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
   const [all, setAll] = useState(false);
@@ -77,6 +77,7 @@ export default function Matches({ lead }) {
     setPriorities(next);
     try {
       await run(supabase.from("leads").update({ priorities: next }).eq("id", lead.id));
+      onSaved?.({ id: lead.id, priorities: next }); // kept on the lead, so another tab and back still shows it
     } catch (e) {
       setPriorities(priorities);
       setError(e.message);

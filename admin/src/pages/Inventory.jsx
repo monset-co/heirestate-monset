@@ -935,12 +935,13 @@ async function copyPhotos(inventoryId, listingId) {
   const photos = await run(supabase.from("library_files").select("file_path").eq("inventory_id", inventoryId).eq("shelf", "photos").order("created_at")).catch(() => []);
   let sort = 0;
   for (const p of photos) {
-    const key = `${listingId}/${crypto.randomUUID()}.${p.file_path.split(".").pop()}`;
+    const key = `${listingId}/${crypto.randomUUID()}.${p.file_path.split(".").pop().toLowerCase()}` // the public site serves .jpg, not .JPG;
     try {
       const blob = await run(supabase.storage.from(BUCKET).download(p.file_path));
       await run(supabase.storage.from(PHOTOS).upload(key, blob, { contentType: blob.type || "image/webp" }));
       try {
-        await run(supabase.from("listing_photos").insert({ listing_id: listingId, storage_key: key, sort: sort++ }));
+        await run(supabase.from("listing_photos").insert({ listing_id: listingId, storage_key: key, sort }));
+        sort++;
       } catch (e) {
         await supabase.storage.from(PHOTOS).remove([key]); // no file without its row
         throw e;
@@ -967,7 +968,7 @@ function ToListing({ row: r }) {
   }
   async function make() {
     const title = [r.type, r.building ? `at ${r.building}` : r.location?.split(",")[0]].filter(Boolean).join(" ").slice(0, 140) || `Property ${r.id}`;
-    const slug = `${slugify(title).slice(0, 70)}-${r.id}`.replace(/^-+/, "");
+    const slug = `${slugify(title).slice(0, 70).replace(/-+$/, "")}-${r.id}`.replace(/^-+/, "");
     const [made] = await run(supabase.from("listings").select("id").eq("inventory_id", r.id));
     if (made) return navigate(`/listings/${made.id}`);
     const rent = r.status.some((s) => s === "For Rent" || s === "Rented");

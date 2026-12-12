@@ -1,5 +1,5 @@
 import { ChevronLeft, ExternalLink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
 import { Badge, ErrorNote, ShareButton, Tabs, btn, btnGhost } from "../ui";
@@ -25,6 +25,10 @@ export default function ListingDetail() {
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState("");
   const tab = TABS.includes(params.get("tab")) ? params.get("tab") : "Details";
+  // the listing on screen now: a late save or card for one we've left isn't shown here
+  const shown = useRef(id);
+  shown.current = id;
+  const mine = (row) => String(row?.id) === shown.current;
 
   useEffect(() => {
     let alive = true;
@@ -53,11 +57,12 @@ export default function ListingDetail() {
 
   // published for the first time with no card yet: Mons designs one, kept for approval on the Photos tab
   function saved(row) {
+    if (!mine(row)) return;
     setL(row);
     if (!row.published || l.published || row.card_key || row.card_draft) return;
     toast("Mons is designing its website card. Approve it on the Photos tab.");
     api("mons/card", { listing_id: row.id }).then(
-      () => run(supabase.from("listings").select("*").eq("id", row.id).single()).then(setL),
+      () => run(supabase.from("listings").select("*").eq("id", row.id).single()).then((r) => mine(r) && setL(r)),
       (e) => toast(`Mons couldn't design the card: ${e.message}`, { error: true })
     );
   }

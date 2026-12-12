@@ -91,7 +91,7 @@ export default function FilesTab({ leadId, lead, onChecked }) {
       setBusy(`Uploading ${i + 1} of ${list.length}…`);
       try {
         const row = await saveFile(leadId, target, file);
-        setFiles((fs) => [row, ...fs]);
+        setFiles((fs) => [row, ...(fs ?? [])]);
         done++;
       } catch (err) {
         setError(err.message);

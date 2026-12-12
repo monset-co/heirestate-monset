@@ -21,13 +21,15 @@ createRoot(document.getElementById("root")).render(
 // An installable app that opens fast and offline. A new deploy takes over quietly; offer a reload
 // rather than forcing one mid-edit.
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
-  const hadController = !!navigator.serviceWorker.controller;
+  // the first version to take over a first visit isn't new to it; every one after that is
+  let hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register("/sw.js").catch(() => undefined);
   // an installed iPhone app can stay open for days without loading a page: look for a new version
   // whenever it's brought back
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => undefined));
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (hadController) toast("A new version of the admin is ready.", { ms: 60_000, action: { label: "Reload", run: () => location.reload() } });
+    if (!hadController) return void (hadController = true);
+    toast("A new version of the admin is ready.", { ms: 60_000, action: { label: "Reload", run: () => location.reload() } });
   });
 }
 

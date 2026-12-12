@@ -16,7 +16,7 @@ const KINDS = {
   note: { path: (after) => `lead_notes?select=id,body&id=gt.${after}`, text: (r) => r.body },
   wa: { path: (after) => `wa_messages?select=id,body&body=not.is.null&id=gt.${after}`, text: (r) => r.body },
   lead: { path: (after) => `leads?select=id,interest,message&or=(interest.not.is.null,message.not.is.null)&id=gt.${after}`, text: (r) => [r.interest, r.message].filter(Boolean).join(". ") },
-  chat: { path: (after) => `mons_messages?select=id,body,from_mons,author&id=gt.${after}`, text: (r) => `${r.from_mons ? "Mons" : r.author}: ${r.body}` },
+  chat: { path: (after) => `mons_messages?select=id,body,from_mons,author&thread=is.null&id=gt.${after}`, text: (r) => `${r.from_mons ? "Mons" : r.author}: ${r.body}` },
 };
 // how a hit is read back for her (as the asker), by id
 const READ = {

@@ -75,9 +75,11 @@ const dismiss = (id) => {
 // error: true shows it in red and leaves it up longer, so a failure doesn't read as a success
 export function toast(text, { action, error = false, ms = error ? 8000 : 4000 } = {}) {
   const t = { id: Date.now() + Math.random(), text, action, error };
-  toasts = [...toasts.slice(-2), t];
+  // three at most, but one still offering Undo stays: its delete is still counting down
+  toasts = [...toasts.filter((x, i) => x.action || i >= toasts.length - 2), t];
   emit();
   setTimeout(() => dismiss(t.id), ms);
+  return () => dismiss(t.id);
 }
 
 export function Toaster() {

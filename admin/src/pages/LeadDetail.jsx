@@ -1,6 +1,6 @@
 import { BellRing, CalendarPlus, ChevronLeft, Mail, MessageCircle, Pencil, Phone, PhoneCall, Plus, Trash2 } from "lucide-react";
 import Matches, { Chip } from "./Matches";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
 import { Live, LiveLi, Skeleton, SkeletonRows, toast } from "../motion";
@@ -27,10 +27,15 @@ export default function LeadDetail() {
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
   const tab = TABS.includes(params.get("tab")) ? params.get("tab") : "Overview";
+  // the lead on screen now: a late answer for one we've left is dropped
+  const shown = useRef(id);
+  shown.current = id;
+  const still = (lid) => String(lid) === shown.current;
 
   useEffect(() => {
     let alive = true;
     const keep = (set) => (v) => alive && set(v);
+    setEditing(false);
     setLead(null);
     setNotes(null);
     setChat(null);
@@ -49,17 +54,18 @@ export default function LeadDetail() {
   const [reminding, setReminding] = useState(false);
   const refreshOverview = () => {
     const lid = lead.id;
-    run(supabase.from("lead_overview").select("*").eq("id", lid).maybeSingle()).then((o) => setOverview((x) => (o?.id === lid && (!x || x.id === lid) ? o : x)), () => {});
+    run(supabase.from("lead_overview").select("*").eq("id", lid).maybeSingle()).then((o) => still(lid) && o && setOverview(o), () => {});
   };
 
   // the Data Privacy Act: a person may ask for their details to be deleted
   async function remove() {
     if (!(await ask({ title: `Delete ${lead.name} for good?`, body: "Their notes, files, reminders, WhatsApp chat and history go too. Do this when they ask for their data to be deleted. It can't be undone.", yes: "Delete for good", danger: true }))) return;
     try {
-      // Storage won't let the database delete files, so theirs go first
+      // Storage won't let the database delete files, so their paths are read first and the files go
+      // once the lead is gone (a failed delete then leaves their files working, not broken)
       const files = await run(supabase.from("lead_files").select("file_path").eq("lead_id", lead.id));
-      if (files.length) await run(supabase.storage.from(FILES).remove(files.map((f) => f.file_path)));
       await run(supabase.rpc("delete_lead", { p_id: lead.id }));
+      if (files.length) await run(supabase.storage.from(FILES).remove(files.map((f) => f.file_path)));
       toast("Lead deleted, with its notes, files, reminders and history");
       navigate("/leads");
     } catch (e) {
@@ -91,7 +97,7 @@ export default function LeadDetail() {
       <div className="mt-2 flex flex-wrap items-center gap-3">
         <h1 className="font-display text-[2.1rem] leading-tight tracking-[-0.01em] text-ink">{lead.name}</h1>
         <Badge value={lead.stage}>{STAGES[lead.stage]}</Badge>
-        <Temperature lead={lead} onSaved={(temperature) => setLead({ ...lead, temperature })} />
+        <Temperature lead={lead} onSaved={(temperature) => setLead((x) => (x?.id === lead.id ? { ...x, temperature } : x))} />
         <button className={`${btnGhost} ml-auto`} onClick={() => setEditing(true)}>
           <Pencil className="size-4" aria-hidden /> Edit details
         </button>
@@ -138,7 +144,7 @@ export default function LeadDetail() {
         )}
         {tab === "Notes" && <Notes leadId={lead.id} notes={notes} setNotes={setNotes} />}
         {tab === "Files" && <FilesTab leadId={lead.id} lead={lead} onChecked={(papers_verified) => setOverview((o) => o && { ...o, papers_verified })} />}
-        {tab === "WhatsApp" && <LeadChat lead={lead} chat={chat} setChat={setChat} onNote={() => run(supabase.from("lead_notes").select(NOTE).eq("lead_id", lead.id).order("created_at", { ascending: false })).then(setNotes, () => {})} />}
+        {tab === "WhatsApp" && <LeadChat lead={lead} chat={chat} setChat={setChat} onNote={() => run(supabase.from("lead_notes").select(NOTE).eq("lead_id", lead.id).order("created_at", { ascending: false })).then((ns) => still(lead.id) && setNotes(ns), () => {})} />}
         {tab === "Reminders" && <Reminders lead={lead} onChange={refreshOverview} />}
         {tab === "Activity" && <Activity lead={lead.id} />}
       </TabPanel>
@@ -401,7 +407,7 @@ function Overview({ lead, onSaved, onEdit, onNote }) {
         </Field>
       </form>
     </div>
-    <Matches lead={lead} />
+    <Matches lead={lead} onSaved={onSaved} />
     </>
   );
 }

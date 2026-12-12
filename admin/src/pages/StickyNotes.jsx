@@ -6,7 +6,7 @@ import { animate, m as motion, useDragControls, useMotionValue, useReducedMotion
 import { useLayoutEffect, useRef, useState } from "react";
 import { supabase, run } from "../supabase";
 import { Live, LiveLi, SkeletonRows, spring, toast } from "../motion";
-import { ErrorNote } from "../ui";
+import { ErrorNote, deleteWithUndo, putBack } from "../ui";
 import { when } from "../crm";
 
 export const NOTE = "id, body, author_email, created_at, pinned, color";
@@ -80,27 +80,14 @@ export function Notes({ leadId, notes, setNotes }) {
     }
   }
 
-  // binned at once; Undo puts the same note back, with its author and date
-  async function throwAway(n) {
-    setNotes((ns) => ns.filter((x) => x.id !== n.id));
-    try {
-      await run(supabase.from("lead_notes").delete().eq("id", n.id));
-      const { id, ...rest } = n;
-      toast("Note in the bin", {
-        ms: 6000,
-        action: {
-          label: "Undo",
-          run: () =>
-            run(supabase.from("lead_notes").insert({ lead_id: leadId, ...rest }).select(NOTE).single()).then(
-              (back) => setNotes((ns) => [back, ...(ns ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at))),
-              (err) => setError(err.message)
-            ),
-        },
-      });
-    } catch (err) {
-      setNotes((ns) => [n, ...(ns ?? [])]);
-      setError(err.message);
-    }
+  // binned with Undo: it's really deleted when the toast goes, so Undo keeps the same note, its
+  // author and date
+  function throwAway(n) {
+    deleteWithUndo("Note in the bin", {
+      hide: () => setNotes((ns) => ns.filter((x) => x.id !== n.id)),
+      restore: () => setNotes(putBack(n)),
+      commit: () => run(supabase.from("lead_notes").delete().eq("id", n.id)),
+    });
   }
 
   const sorted = notes && [...notes].sort((a, b) => b.pinned - a.pinned);

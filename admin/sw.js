@@ -54,7 +54,8 @@ self.addEventListener("fetch", (e) => {
   // hasn't answered in 3 s (a weak signal shouldn't hold the app on its splash)
   if (req.mode === "navigate") {
     // this version's shell, never the kept last one's (caches.match alone looks in the oldest first)
-    const shell = () => caches.open(CACHE).then((c) => c.match("/index.html")).catch(() => undefined);
+    // "/", not "/index.html": Cloudflare redirects that one, and a kept redirect can't answer a page load
+    const shell = () => caches.open(CACHE).then((c) => c.match("/")).catch(() => undefined);
     e.respondWith(
       new Promise((done) => {
         const slow = setTimeout(() => shell().then((hit) => hit && done(hit)), 3000);
@@ -76,7 +77,8 @@ self.addEventListener("fetch", (e) => {
       (hit) =>
         hit ??
         fetch(req).then((res) => {
-          if (res.ok && url.pathname.startsWith("/assets/")) {
+          // a file gone since a deploy comes back as the app's page (200, text/html): not kept as it
+          if (res.ok && url.pathname.startsWith("/assets/") && !res.headers.get("content-type")?.includes("text/html")) {
             const copy = res.clone();
             e.waitUntil(caches.open(CACHE).then((c) => c.put(req, copy)));
           }

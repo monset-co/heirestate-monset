@@ -1,7 +1,7 @@
 // the pieces added with undo, booking changes, website drafts and fresh Word files
 import test from "node:test";
 import assert from "node:assert/strict";
-import { booking, draftListing } from "./mons.js";
+import { booking, draftListing, undo } from "./mons.js";
 import { newDocxXml } from "./drafts.js";
 import { deckPptx } from "../src/pptx.js";
 import { unzipSync, strFromU8 } from "fflate";
@@ -77,4 +77,33 @@ test("a slide the browser couldn't picture is built from shapes and cropped phot
   assert.match(s, /prst="roundRect"/);
   assert.ok(s.indexOf("Photo 3") < s.indexOf("txBox")); // words above the pieces
   assert.match(strFromU8(zip["[Content_Types].xml"]), /Extension="png"/);
+});
+
+test("an Undo stopped partway finishes on the next press, without redoing what it did", async () => {
+  const env = { SUPABASE_URL: "https://x", SUPABASE_PUBLISHABLE_KEY: "k", SUPABASE_SECRET_KEY: "s" };
+  let msg = { id: 1, changes: [{ undo: [{ table: "listing_photos", id: 1, del: true }, { table: "leads", id: 2, set: { stage: "new" } }, { table: "listing_photos", id: 3, del: true }] }] };
+  let leadBack = false;
+  const calls = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const m = init.method ?? "GET";
+    calls.push(`${m} ${url.split("/rest/v1/")[1]}`);
+    const body = m === "GET" ? [msg] : m === "PATCH" && url.includes("mons_messages") ? ((msg = { ...msg, ...JSON.parse(init.body) }), [msg]) : url.includes("leads") ? (leadBack ? [{ id: 2 }] : []) : [{ id: 1 }];
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+  const press = () => undo(new Request("https://a/api/mons/undo", { method: "POST", body: JSON.stringify({ id: 1, index: 0 }) }), env, { admin: { name: "Ana" } }, "t");
+  try {
+    const first = await press();
+    assert.equal(first.status, 409);
+    assert.deepEqual(msg.changes[0].undo_done, [0, 2]);
+    assert.equal(msg.changes[0].undone, undefined);
+    leadBack = true;
+    calls.length = 0;
+    const second = await press();
+    assert.equal(second.status, 200);
+    assert.equal(msg.changes[0].undone, "Ana");
+    assert.ok(!calls.some((c) => c.startsWith("DELETE")), "the photos already removed aren't touched again");
+  } finally {
+    globalThis.fetch = real;
+  }
 });

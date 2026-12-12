@@ -28,7 +28,7 @@ async function save(id, att) {
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "Couldn't download it");
   const url = URL.createObjectURL(await r.blob());
   Object.assign(document.createElement("a"), { href: url, download: att.name }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 60e3); // Safari asks "Download?" first
 }
 
 export default function Email() {
