@@ -252,8 +252,8 @@ export default function Library({ shelf }) {
     try {
       // the row first: if the file then can't go, it's only an unseen leftover, not a broken entry
       await run(supabase.from("library_files").delete().eq("id", f.id));
-      await run(supabase.storage.from(BUCKET).remove([f.file_path]));
-      setFiles((fs) => fs.filter((x) => x.id !== f.id));
+      setFiles((fs) => fs.filter((x) => x.id !== f.id)); // gone from the list, whatever storage says next
+      await supabase.storage.from(BUCKET).remove([f.file_path]);
       toast("File deleted");
     } catch (err) {
       setError(err.message);
@@ -287,7 +287,9 @@ export default function Library({ shelf }) {
   // grouped: a folder for each property with more than one file; the rest stay loose below
   const folders = useMemo(() => {
     if (!grouped || !shown) return [];
-    const groups = Map.groupBy(shown.filter(propertyOf), (f) => propertyOf(f).key);
+    // by hand, not Map.groupBy: iPhones before iOS 17.4 don't have it
+    const groups = new Map();
+    for (const f of shown.filter(propertyOf)) groups.set(propertyOf(f).key, [...(groups.get(propertyOf(f).key) ?? []), f]);
     return [...groups.values()].filter((fs) => fs.length > 1).map((fs) => ({ ...propertyOf(fs[0]), files: fs })).sort((a, b) => a.name.localeCompare(b.name));
   }, [grouped, shown]);
   const inFolder = new Set(folders.flatMap((d) => d.files.map((f) => f.id)));

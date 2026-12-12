@@ -29,7 +29,8 @@ export default function MonsPanel() {
   useEffect(() => {
     if (!open) return;
     setNews(false);
-    const esc = (e) => e.key === "Escape" && setOpen(false);
+    // Esc meant for a dialog inside (a design, a file) closes that, not the panel
+    const esc = (e) => e.key === "Escape" && !document.querySelector("dialog[open]") && setOpen(false);
     addEventListener("keydown", esc);
     return () => removeEventListener("keydown", esc);
   }, [open]);

@@ -241,7 +241,7 @@ export default function Inventory() {
               className="h-[65vh]"
               pins={shown.filter((r) => r.lat != null).map((r) => ({ id: r.id, lat: r.lat, lng: r.lng, color: pinOf(r), label: `${r.type || "Property"} · ${priceOf(r)}`, row: r }))}
               ring={q.near ? { at: LANDMARK[q.near], km: Number(q.km), name: q.near } : null}
-              onPin={(p) => show(p.row)}
+              onPin={(p) => show(list.find((r) => r.id === p.id) ?? p.row)} // the row as it is now, not as the pin was drawn
             />
             <p className="flex flex-wrap items-center gap-3 px-1 text-xs text-muted">
               {Object.entries(PIN_OF).map(([s, c]) => (
@@ -277,10 +277,10 @@ export default function Inventory() {
                     <p className="text-xs text-muted sm:truncate">{[r.location, r.source].filter(Boolean).join(" · ")}</p>
                     <p className="mt-1 flex flex-wrap gap-x-2 text-sm font-medium text-fg tabular-nums sm:hidden">
                       {priceOf(r)}
-                      {q.near && distance(r, q.near) != null && <span className="font-normal text-muted">{distance(r, q.near).toFixed(1)} km{r.geo === "approx" && " ≈"}</span>}
+                      {q.near && distance(r, q.near) != null && <span className="font-normal text-muted">{distance(r, q.near)?.toFixed(1) ?? "–"} km{r.geo === "approx" && " ≈"}</span>}
                     </p>
                   </td>
-                  {q.near && <td className="hidden px-4 py-3 text-right whitespace-nowrap text-muted tabular-nums sm:table-cell">{distance(r, q.near).toFixed(1)} km{r.geo === "approx" && <span title="Only the neighbourhood is known"> ≈</span>}</td>}
+                  {q.near && <td className="hidden px-4 py-3 text-right whitespace-nowrap text-muted tabular-nums sm:table-cell">{distance(r, q.near)?.toFixed(1) ?? "–"} km{r.geo === "approx" && <span title="Only the neighbourhood is known"> ≈</span>}</td>}
                   <td className="hidden max-w-48 truncate px-4 py-3 text-right tabular-nums whitespace-nowrap sm:table-cell" title={r.price_note ?? undefined}>{priceOf(r)}</td>
                   <td className="hidden px-4 py-3 whitespace-nowrap md:table-cell">{r.furnishing ? <Chip tone="emerald">{r.furnishing}</Chip> : <span className="text-muted">—</span>}</td>
                   <td className="py-3 pr-4 align-top sm:px-4 sm:align-middle">

@@ -58,7 +58,7 @@ export default function Notes() {
 
   async function add(fields) {
     const t = await run(supabase.from("tasks").insert({ ...fields, ...placeIn(draft.col) }).select(TASK).single());
-    setTasks((ts) => [t, ...ts]);
+    setTasks((ts) => [t, ...(ts ?? [])]);
     setDraft(null);
     tell(t);
     toast(t.private ? "Kept in your notes" : t.assignee && t.assignee !== me?.email ? "Task given" : "Stuck on the board");
@@ -100,13 +100,13 @@ export default function Notes() {
           label: "Undo",
           run: () =>
             run(supabase.from("tasks").insert(rest).select(TASK).single()).then(
-              (back) => setTasks((ts) => [back, ...ts].sort((a, b) => b.created_at.localeCompare(a.created_at))),
+              (back) => setTasks((ts) => [back, ...(ts ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at))),
               (err) => setError(err.message)
             ),
         },
       });
     } catch (err) {
-      setTasks((ts) => [t, ...ts]);
+      setTasks((ts) => [t, ...(ts ?? [])]);
       setError(err.message);
     }
   }
@@ -237,7 +237,7 @@ function Draft({ from, leads, onSave, onCancel }) {
       onSubmit={submit}
       onKeyDown={(e) => {
         if (e.key === "Escape") onCancel();
-        if (e.key === "Enter" && !e.shiftKey && e.target.tagName === "TEXTAREA") {
+        if (e.key === "Enter" && !e.shiftKey && e.target.tagName === "TEXTAREA" && matchMedia("(pointer: fine)").matches) {
           e.preventDefault();
           submit();
         }

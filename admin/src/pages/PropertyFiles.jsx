@@ -46,7 +46,8 @@ export default function PropertyFiles({ inventoryId, listingId }) {
     for (const [i, file] of all.entries()) {
       setBusy(`Adding ${i + 1} of ${all.length}…`);
       try {
-        const row = photo ? await addToLibrary("photos", await shrink(file), link, `${file.name.replace(/\.[^.]+$/, "")}.webp`) : await addToLibrary("documents", file, link);
+        const small = photo && (await shrink(file));
+        const row = photo ? await addToLibrary("photos", small, link, `${file.name.replace(/\.[^.]+$/, "")}.${small.type === "image/webp" ? "webp" : "jpg"}`) : await addToLibrary("documents", file, link);
         setFiles((fs) => [row, ...(fs ?? [])]);
       } catch (err) {
         failed.push(err.message);
@@ -60,7 +61,7 @@ export default function PropertyFiles({ inventoryId, listingId }) {
 
   async function view(f) {
     try {
-      const url = await signed(f, 600);
+      const url = await signed(f, 3600); // an hour: the viewer's Download reuses this link
       if (kindOf(f.file_name)) setOpen({ file: f, url });
       else location.href = `${url}&download=${encodeURIComponent(f.file_name)}`;
     } catch (err) {
@@ -72,8 +73,8 @@ export default function PropertyFiles({ inventoryId, listingId }) {
     if (!(await ask({ title: `Delete “${f.file_name}”?`, body: "It's gone for the whole team, from the Library too. It can't be undone.", yes: "Delete", danger: true }))) return;
     try {
       await run(supabase.from("library_files").delete().eq("id", f.id));
-      await run(supabase.storage.from(BUCKET).remove([f.file_path]));
-      setFiles((fs) => fs.filter((x) => x.id !== f.id));
+      setFiles((fs) => fs.filter((x) => x.id !== f.id)); // gone from the list, whatever storage says next
+      await supabase.storage.from(BUCKET).remove([f.file_path]);
     } catch (err) {
       setError(err.message);
     }
@@ -105,7 +106,7 @@ export default function PropertyFiles({ inventoryId, listingId }) {
                     <span className="block truncate text-xs text-muted">{f.tags?.length ? f.tags.join(" · ") : `${size(f.size)} · not tagged`}</span>
                   </button>
                   <button type="button" onClick={() => setFiling(f)} className={small} aria-label={`Tag ${f.file_name}`}><Tag className="size-4" /></button>
-                  <button type="button" onClick={async () => (location.href = `${await signed(f)}&download=${encodeURIComponent(f.file_name)}`)} className={small} aria-label={`Download ${f.file_name}`}><Download className="size-4" /></button>
+                  <button type="button" onClick={() => signed(f).then((u) => (location.href = `${u}&download=${encodeURIComponent(f.file_name)}`), (e) => setError(e.message))} className={small} aria-label={`Download ${f.file_name}`}><Download className="size-4" /></button>
                   <button type="button" onClick={() => remove(f)} className={`${small} hover:text-danger`} aria-label={`Delete ${f.file_name}`}><Trash2 className="size-4" /></button>
                 </li>
               );
@@ -139,13 +140,12 @@ export default function PropertyFiles({ inventoryId, listingId }) {
             </ul>
           )}
           <input ref={photoPick} type="file" multiple hidden accept="image/*" onChange={(e) => (add(e.target.files, true), (e.target.value = ""))} />
-          {added && !busy && (
+          {added && !busy && photos.length > 0 && (
             <button
               type="button"
               className={`${btn} justify-self-end`}
               onClick={(e) => {
                 setAdded(false);
-                toast("Photos saved");
                 e.currentTarget.closest("dialog")?.close(); // the property's card closes, done
               }}
             >

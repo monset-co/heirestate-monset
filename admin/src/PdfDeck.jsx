@@ -85,7 +85,7 @@ export default function PdfDeck({ url, title, onClose, reading = false, extra })
 
   function toggleFull() {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
-    else document.documentElement.requestFullscreen().catch(() => undefined);
+    else document.documentElement.requestFullscreen?.()?.catch(() => undefined); // iPhone Safari has none
   }
   function close() {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
@@ -127,9 +127,9 @@ export default function PdfDeck({ url, title, onClose, reading = false, extra })
         </button>
         <span className="flex flex-1 justify-end gap-1">
           {extra}
-          <button onClick={toggleFull} className={ctrl} aria-label={full ? "Exit full screen" : "Full screen"}>
+          {document.fullscreenEnabled && <button onClick={toggleFull} className={ctrl} aria-label={full ? "Exit full screen" : "Full screen"}>
             {full ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
-          </button>
+          </button>}
           <button onClick={close} className={ctrl} aria-label={reading ? "Close" : "Stop presenting"}>
             <X className="size-5" />
           </button>

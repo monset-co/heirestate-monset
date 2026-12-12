@@ -11,6 +11,7 @@ import { saveFile } from "./FilesTab";
 import { useSameLead } from "./LeadForm";
 import { Empty, ErrorNote, btn, card, input, Select } from "../ui";
 import { TEMPLATES, ago, when } from "../crm";
+import { useMe } from "../me";
 
 export const THREAD = "id, wa_id, name, lead_id, unread, last_message_at, last_inbound_at, lead:leads(id, name)";
 const MSG = "id, thread_id, direction, type, body, media_id, media_name, status, error, sent_by, created_at";
@@ -93,7 +94,7 @@ export function Chat({ thread, onChange }) {
   const open = canReply(thread);
 
   useEffect(() => {
-    run(supabase.from("wa_messages").select(MSG).eq("thread_id", thread.id).order("created_at").limit(500)).then(setMsgs, (e) => setError(e.message));
+    run(supabase.from("wa_messages").select(MSG).eq("thread_id", thread.id).order("created_at", { ascending: false }).limit(500)).then((m) => setMsgs(m.toReversed()), (e) => setError(e.message));
     const ch = supabase
       .channel(`wa-messages-${thread.id}-${crypto.randomUUID()}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "wa_messages", filter: `thread_id=eq.${thread.id}` }, ({ eventType, new: n, old }) =>
@@ -348,6 +349,7 @@ function Templates({ thread }) {
 
 // the lead this chat is with: found by mobile when it started, or chosen here, or made from the chat
 function LeadLink({ thread, onChange }) {
+  const me = useMe();
   const navigate = useNavigate();
   const [leads, setLeads] = useState(null);
   const [text, setText] = useState("");
@@ -382,8 +384,8 @@ function LeadLink({ thread, onChange }) {
         await supabase.from("leads").delete().eq("id", lead.id); // not left half-made: a retry won't make two
         throw err;
       }
-      await run(supabase.from("reminders").insert({ lead_id: lead.id, agent_id: lead.agent_id, due_at: new Date(Date.now() + 36e5).toISOString(), body: "Call them back: they wrote on WhatsApp" }));
-      onChange({ id: thread.id, lead_id: lead.id, lead: { id: lead.id, name: lead.name } });
+      onChange({ id: thread.id, lead_id: lead.id, lead: { id: lead.id, name: lead.name } }); // linked: a retry can't make two
+      await run(supabase.from("reminders").insert({ lead_id: lead.id, agent_id: lead.agent_id ?? me?.id, due_at: new Date(Date.now() + 36e5).toISOString(), body: "Call them back: they wrote on WhatsApp" })).catch(() => toast("Lead made, but the call-back reminder didn't save"));
       toast("Lead made, with a reminder to call them within the hour", { action: { label: "Open", run: () => navigate(`/leads/${lead.id}`) } });
     } catch (err) {
       setError(err.message);

@@ -185,7 +185,7 @@ export default function Calendar() {
     if (!(await ask({ title: `Cancel “${ev.title}”?`, body: ev.guests.length ? "Google emails the guests that it's off." : "It's removed from the calendar.", yes: "Cancel booking", no: "Keep it", danger: true }))) return;
     try {
       await api("google/cancel", { id: ev.id });
-      setEvents((all) => all.filter((x) => x.id !== ev.id));
+      setEvents((all) => all?.filter((x) => x.id !== ev.id) ?? null);
       setDayEvents((all) => all?.filter((x) => x.id !== ev.id) ?? null);
       setSeeing(null);
       toast("Booking cancelled");

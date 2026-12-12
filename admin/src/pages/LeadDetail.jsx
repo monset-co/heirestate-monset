@@ -11,6 +11,7 @@ import Activity from "./Activity";
 import FilesTab, { FILES } from "./FilesTab";
 import { NOTE, Notes, Pinned } from "./StickyNotes";
 import { Chat, THREAD } from "./WhatsApp";
+import { useMe } from "../me";
 
 const TABS = ["Overview", "Notes", "Files", "WhatsApp", "Reminders", "Activity"];
 
@@ -347,6 +348,7 @@ const tomorrow = () => {
 };
 
 function Reminders({ lead }) {
+  const me = useMe(); // an unassigned lead's reminder is yours, not everyone's
   const [list, setList] = useState(null);
   const [f, setF] = useState({ due: tomorrow(), body: "" });
   const [error, setError] = useState("");
@@ -361,9 +363,9 @@ function Reminders({ lead }) {
     setError("");
     try {
       const r = await run(
-        supabase.from("reminders").insert({ lead_id: lead.id, agent_id: lead.agent_id, due_at: new Date(f.due).toISOString(), body: f.body.trim() }).select("id, body, due_at, done_at, emailed_at").single()
+        supabase.from("reminders").insert({ lead_id: lead.id, agent_id: lead.agent_id ?? me.id, due_at: new Date(f.due).toISOString(), body: f.body.trim() }).select("id, body, due_at, done_at, emailed_at").single()
       );
-      setList((l) => [...l, r].sort((a, b) => a.due_at.localeCompare(b.due_at)));
+      setList((l) => [...(l ?? []), r].sort((a, b) => a.due_at.localeCompare(b.due_at)));
       setF({ due: tomorrow(), body: "" });
       toast("Reminder set. It's emailed to the agent when it's due.");
     } catch (err) {

@@ -22,6 +22,11 @@ const dataUrl = (blob) =>
     r.onerror = () => no(r.error);
     r.readAsDataURL(blob);
   });
+const got = async (url) => {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("The file is gone or its link expired. Try again.");
+  return r;
+};
 const signed = async (path, bucket = UPLOADS) => (await run(supabase.storage.from(bucket).createSignedUrl(path, 300))).signedUrl;
 // upload:PATH is a file from the chat; listing:KEY a photo from a website listing's Photos tab;
 // library:PATH a property's own photo in the Library
@@ -41,26 +46,29 @@ async function fonts() {
           return [];
         }
       })
-      .filter((r) => r instanceof CSSFontFaceRule && /Bodoni Moda|Hanken Grotesk|Marcellus/.test(r.style.fontFamily) && /-latin-/.test(r.style.getPropertyValue("src")));
+      .filter((r) => r instanceof CSSFontFaceRule && /Bodoni Moda|Hanken Grotesk|Marcellus/.test(r.style.fontFamily) && /-latin(-ext)?-/.test(r.style.getPropertyValue("src")));
     const faces = await Promise.all(
       rules.map(async (r) => {
         const url = r.style.getPropertyValue("src").match(/url\("?([^")]+\.woff2)"?\)/)?.[1];
         if (!url) return "";
-        const data = await dataUrl(await (await fetch(new URL(url, r.parentStyleSheet.href ?? location.href))).blob());
+        const data = await dataUrl(await (await got(new URL(url, r.parentStyleSheet.href ?? location.href))).blob());
         const family = r.style.fontFamily.replace(/["']/g, "").replace(/ Variable$/, "");
         const range = r.style.getPropertyValue("unicode-range");
         return `@font-face{font-family:"${family}";font-style:${r.style.fontStyle || "normal"};font-weight:${r.style.fontWeight || "400"};src:url(${data}) format("woff2");${range ? `unicode-range:${range};` : ""}}`;
       })
     );
     return faces.join("\n");
-  })();
+  })().catch((e) => {
+    fontCss = undefined; // a network blip isn't kept: the next try fetches again
+    throw e;
+  });
   return fontCss;
 }
 
 // the stored design as an SVG, its size, and how much larger its PNG is drawn; a deck (make_slides)
 // as one of those for each slide, in `slides`
 export async function build(file) {
-  const text = await (await fetch(await signed(file.path))).text();
+  const text = await (await got(await signed(file.path))).text();
   const deck = /^<!-- deck/.test(text);
   const [w, h, scale] = deck ? FORMATS.slide : (FORMATS[text.match(/^<!-- design (\w+) -->/)?.[1]] ?? FORMATS.post);
   // her photos, as data: an image can't fetch them itself
@@ -69,7 +77,7 @@ export async function build(file) {
     await Promise.all(
       refs.map(async (r) => {
         const [, kind, path] = r.match(/^(\w+):(.*)$/);
-        return [r, await dataUrl(await (await fetch(await signed(path, BUCKET[kind]))).blob())];
+        return [r, await signed(path, BUCKET[kind]).then(got).then((x) => x.blob()).then(dataUrl).catch(() => "data:,")];
       })
     )
   );
@@ -97,7 +105,14 @@ function svgUrl(html, css, w, h) {
 }
 const forget = (d) => (d.slides ?? [d]).forEach((x) => URL.revokeObjectURL(x.url));
 
+// the canvas's picture, then the canvas let go at once: iPhone Safari caps all canvases together
+// (about 384 MB) and frees them late, so a deck's worth kept around crashes the tab
+function blobOf(c, type, error = "The design couldn't be saved. Try again.") {
+  return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error(error))), type, 0.92)).finally(() => (c.width = c.height = 0));
+}
+let tainted = false; // Safari won't give back an SVG's pixels: known after the first try, not retried per slide
 export async function raster({ url, w, h, scale }, type) {
+  if (tainted) throw new Error("This browser won't export the design. Try Chrome or Edge.");
   const img = new Image();
   img.src = url;
   await img.decode();
@@ -109,8 +124,9 @@ export async function raster({ url, w, h, scale }, type) {
   ctx.fillRect(0, 0, c.width, c.height);
   ctx.drawImage(img, 0, 0, c.width, c.height);
   try {
-    return await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("empty"))), type, 0.92));
+    return await blobOf(c, type);
   } catch {
+    tainted = true;
     throw new Error("This browser won't export the design. Try Chrome or Edge.");
   }
 }
@@ -130,16 +146,19 @@ async function save(blob, name) {
   a.href = URL.createObjectURL(blob);
   a.download = name;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10e3);
+  setTimeout(() => URL.revokeObjectURL(a.href), 60e3); // Safari asks "Download?" first: the link must outlive the answer
 }
 
 const base = (f) => f.name.replace(/\.html$/i, "");
 export async function downloadPng(file, made) {
   const d = made ?? (await build(file));
-  // a deck downloads whole, as its PDF
-  if (d.slides) await save(await pdfOf(d), `${base(file)}.pdf`);
-  else await save(await pictureOf(d, "image/png"), `${base(file)}.png`);
-  if (!made) forget(d);
+  try {
+    // a deck downloads whole, as its PDF
+    if (d.slides) await save(await pdfOf(d), `${base(file)}.pdf`);
+    else await save(await pictureOf(d, "image/png"), `${base(file)}.png`);
+  } finally {
+    if (!made) forget(d);
+  }
 }
 const jpegOf = async (d) => new Uint8Array(await (await pictureOf(d, "image/jpeg")).arrayBuffer());
 // a picture of the design; where the browser won't picture it whole (Safari), drawn from its pieces
@@ -158,7 +177,9 @@ async function pictureOf(x, type) {
 // every page (a deck's slides, or the one design) as one PDF
 async function pdfOf(d) {
   const [pw, ph] = d.w === 794 ? [595.28, 841.89] : [d.w * 0.75, d.h * 0.75]; // A4, or 96 px to the inch
-  const pages = await Promise.all((d.slides ?? [d]).map(async (x) => ({ jpeg: await jpegOf(x), px: x.w * x.scale, py: x.h * x.scale })));
+  const pages = [];
+  // one slide at a time: all at once is a canvas per slide in memory, which crashes an iPhone
+  for (const x of d.slides ?? [d]) pages.push({ jpeg: await jpegOf(x), px: x.w * x.scale, py: x.h * x.scale });
   return new Blob([pages.length === 1 ? jpegPdf(pages[0].jpeg, pages[0].px, pages[0].py, pw, ph) : jpegsPdf(pages, pw, ph)], { type: "application/pdf" });
 }
 // the deck's files, handed back to DesignView to save (on a phone, after a fresh tap)
@@ -361,7 +382,7 @@ export async function paint(root) {
     const bg = hex(st.backgroundColor);
     if (st.backgroundColor !== "transparent" && bg.alpha > 0.01) shapes.push({ kind: "rect", ...show, radius, fill: { ...bg, alpha: bg.alpha * opacity } });
     // background layers, the last one painted first
-    for (const layer of layersOf(st.backgroundImage === "none" ? "" : st.backgroundImage).toReversed()) {
+    for (const layer of [...layersOf(st.backgroundImage === "none" ? "" : st.backgroundImage)].reverse()) {
       const g = gradient(layer);
       if (g) {
         shapes.push({ kind: "rect", ...show, radius, gradient: { ...g, stops: g.stops.map((x) => ({ ...x, alpha: (x.alpha ?? 1) * opacity })) } });
@@ -402,7 +423,12 @@ let fontsIn;
 // the design laid out for real, off-screen in its own shadow root, for fn to read
 async function mounted(x, fn) {
   // her fonts, under the names she writes, for the measuring too
-  fontsIn ??= fonts().then((css) => document.head.append(Object.assign(document.createElement("style"), { textContent: css })));
+  fontsIn ??= fonts()
+    .then((css) => document.head.append(Object.assign(document.createElement("style"), { textContent: css })))
+    .catch((e) => {
+      fontsIn = undefined;
+      throw e;
+    });
   await fontsIn;
   const host = Object.assign(document.createElement("div"), { inert: true });
   host.style.cssText = `position:fixed;left:-30000px;top:0;width:${x.w}px;height:${x.h}px;pointer-events:none`;
@@ -459,7 +485,7 @@ async function snapshot(x, type, words = true) {
     await doc.fonts.ready;
     await Promise.all([...doc.images].map((i) => i.decode().catch(() => {})));
     const c = await html2canvas(doc.querySelector(".mons-canvas"), { scale: x.scale, width: x.w, height: x.h, backgroundColor: "#ffffff", logging: false, useCORS: false });
-    return await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("The design couldn't be saved. Try again."))), type, 0.92));
+    return await blobOf(c, type);
   } finally {
     frame.remove();
   }
@@ -535,7 +561,7 @@ async function drawPieces(shapes, boxes, { w, h, scale }, type) {
       }
     }
   }
-  return new Promise((ok, no) => c.toBlob((blob) => (blob ? ok(blob) : no(new Error("The design couldn't be saved. Try again."))), type, 0.92));
+  return blobOf(c, type);
 }
 const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 async function pptxOf(file, d) {
@@ -550,6 +576,10 @@ async function downloadPptx(file, d) {
 // the same file into the business Google Drive as Google Slides (google.js slides), opened in a new tab
 async function toGoogleSlides(file, d) {
   const tab = window.open("", "_blank"); // opened now, while the click still counts, so it isn't blocked
+  if (tab) {
+    tab.opener = null;
+    tab.document.title = "Preparing slides…";
+  }
   try {
     const { data } = await supabase.auth.getSession();
     const r = await fetch(`/api/google/slides?name=${encodeURIComponent(base(file))}`, { method: "POST", headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}`, "Content-Type": PPTX }, body: await pptxOf(file, d) });
@@ -577,8 +607,15 @@ export function DesignView({ file, onClose }) {
   const [ready, setReady] = useState(null); // { blob, name } made on a phone, waiting for a tap to save
   useEffect(() => {
     let made;
-    build(file).then((x) => setD((made = x)), (e) => setError(e.message || "The design couldn't be drawn"));
-    return () => made && forget(made);
+    let alive = true;
+    // closed before it was drawn: its slides are let go, not kept in memory
+    build(file).then((x) => (alive ? setD((made = x)) : forget(x)), (e) => alive && setError(e.message || "The design couldn't be drawn"));
+    // the heavy parts loaded now, not on the tap: a phone's tap stays fresh, and a stale build fails here
+    import("html2canvas-pro").catch(() => {});
+    return () => {
+      alive = false;
+      if (made) forget(made);
+    };
   }, [file.path]);
   const go = (kind, fn) => async () => {
     setBusy(kind);
@@ -637,7 +674,7 @@ export function DesignView({ file, onClose }) {
             </>
           ) : (
             <>
-              <button type="button" className={btn} disabled={!d || !!busy} onClick={go("png", downloadPng)}>
+              <button type="button" className={btn} disabled={!d || !!busy} onClick={go("png", async (f, x) => ({ blob: await pictureOf(x, "image/png"), name: `${base(f)}.png` }))}>
                 <Download className="size-4" aria-hidden /> {busy === "png" ? "Saving…" : "Download PNG"}
               </button>
               <button type="button" className={btnGhost} disabled={!d || !!busy} onClick={go("pdf", downloadPdf)}>

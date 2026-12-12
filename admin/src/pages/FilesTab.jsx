@@ -161,7 +161,7 @@ export default function FilesTab({ leadId, lead, onChecked }) {
       setOver(null);
       const id = e.dataTransfer.getData("text/x-lead-file");
       if (id && to) return move(files.find((f) => String(f.id) === id), to);
-      if (e.dataTransfer.files.length) upload(e.dataTransfer.files, to);
+      if (e.dataTransfer.files.length && !busy) upload(e.dataTransfer.files, to); // one upload at a time
     },
   });
 
@@ -264,7 +264,7 @@ export default function FilesTab({ leadId, lead, onChecked }) {
                 {shown.map((f, i) => {
                   const kind = kindOf(f.file_name);
                   const Icon = ICON[kind] ?? FileText;
-                  const canPresent = ext(f.file_name) === "pdf" || ext(f.file_name) === "pptx";
+                  const canPresent = ext(f.file_name) === "pdf"; // a PowerPoint downloads: only a PDF plays here
                   return (
                     <LiveLi key={f.id} i={i}>
                       {/* a plain div: motion keeps onDragStart for its own gestures */}
@@ -397,7 +397,7 @@ export function Viewer({ file, url, present, onClose }) {
     </a>
   );
   return (
-    <dialog ref={ref} onClose={onClose} aria-label={`Viewing ${file.file_name}`} className="m-0 size-full max-h-none max-w-none bg-black p-0 text-white">
+    <dialog ref={ref} onClose={(e) => e.target === e.currentTarget && onClose()} aria-label={`Viewing ${file.file_name}`} className="m-0 size-full max-h-none max-w-none bg-black p-0 text-white">
       {kind === "pdf" ? (
         <Suspense fallback={<div className="grid size-full place-items-center text-sm text-white/60">Opening…</div>}>
           <PdfDeck url={url} title={file.file_name} onClose={onClose} reading={!present} extra={dl} />

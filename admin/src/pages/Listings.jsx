@@ -27,7 +27,8 @@ export default function Listings() {
       // links kept while they're good, so a cover's address stays the same and the browser keeps the
       // image instead of downloading it again on every visit
       const keys = ls.map(first).filter((k) => k && !(covers.get(k)?.until > Date.now() + 60e3));
-      const signed = keys.length ? await run(supabase.storage.from(PHOTOS).createSignedUrls(keys, 3600)) : [];
+      // a storage hiccup costs the covers, not the whole list
+      const signed = keys.length ? await run(supabase.storage.from(PHOTOS).createSignedUrls(keys, 3600)).catch(() => []) : [];
       for (const x of signed) covers.set(x.path, { url: x.signedUrl, until: Date.now() + 3600e3 });
       setList(ls.map((l) => ({ ...l, cover: covers.get(first(l))?.url })));
     }, (e) => setError(e.message));

@@ -19,7 +19,7 @@ export function download(name, text) {
   const url = URL.createObjectURL(new Blob(["﻿", text], { type: "text/csv;charset=utf-8" }));
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 60e3); // Safari asks "Download?" first: the link must outlive the answer
 }
 
 // A CSV file's rows, for reading one in the app: quoted cells may hold commas, "" and line breaks.

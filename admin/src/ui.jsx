@@ -113,9 +113,10 @@ export function Modal({ open, onClose, title, children, guard = true }) {
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
-      // a file picked is uploaded and saved on the spot: nothing to throw away
-      onInput={(e) => e.target.type !== "file" && (dirty.current = true)}
+      // React passes a dialog's close and cancel up to the dialogs around it: only its own count here
+      onClose={(e) => e.target === e.currentTarget && onClose()}
+      // a form field typed into here, not in a dialog inside; a file picked is saved on the spot
+      onInput={(e) => e.target.form && e.target.type !== "file" && e.target.closest("dialog") === e.currentTarget && (dirty.current = true)}
       // picks made by tapping (a chip, a colour, a list option) are changes too; buttons outside a
       // form (Edit, Open, Share) aren't
       onClickCapture={(e) => {
@@ -123,7 +124,7 @@ export function Modal({ open, onClose, title, children, guard = true }) {
         if (t && (t.closest("form") || t.matches("[role=option]")) && !t.matches("[type=submit]") && !(t.tagName === "BUTTON" && !t.getAttribute("type"))) dirty.current = true;
       }}
       onCancel={(e) => {
-        if (!guard || !dirty.current) return;
+        if (e.target !== e.currentTarget || !guard || !dirty.current) return;
         e.preventDefault();
         close();
       }}
@@ -151,7 +152,7 @@ export function Drawer({ open, onClose, title, head, children }) {
     if (!open && d.open) d.close();
   }, [open]);
   return (
-    <dialog ref={ref} onClose={onClose} onClick={(e) => e.target === e.currentTarget && onClose()} className="side flex-col border-l border-line bg-surface p-0 text-fg shadow-[-24px_0_48px_-12px_rgb(12_21_38/0.35)] open:flex">
+    <dialog ref={ref} onClose={(e) => e.target === e.currentTarget && onClose()} onClick={(e) => e.target === e.currentTarget && onClose()} className="side flex-col border-l border-line bg-surface p-0 text-fg shadow-[-24px_0_48px_-12px_rgb(12_21_38/0.35)] open:flex">
       <div className="flex items-center gap-2 border-b border-line px-5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5">
         <h2 className="mr-auto font-display text-xl text-ink">{title}</h2>
         {head}
@@ -560,7 +561,7 @@ export function useDismiss(ref, open, close) {
   useEffect(() => {
     if (!open) return;
     const away = (e) => !ref.current?.contains(e.target) && close();
-    const esc = (e) => e.key === "Escape" && (e.stopPropagation(), close());
+    const esc = (e) => e.key === "Escape" && (e.stopPropagation(), e.preventDefault(), close());
     addEventListener("pointerdown", away);
     addEventListener("keydown", esc, true);
     return () => (removeEventListener("pointerdown", away), removeEventListener("keydown", esc, true));

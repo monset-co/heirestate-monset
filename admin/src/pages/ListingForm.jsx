@@ -116,16 +116,16 @@ export default function ListingForm({ listing, onSaved }) {
 
       <Section title="Price and unit">
         <Field label={f.type === "rental" ? "Monthly rent (₱)" : "Price (₱)"} hint="Leave empty for “Price on request”">
-          <input value={f.price_min} onChange={set("price_min")} inputMode="numeric" pattern="\d*" className={`${input} tabular-nums`} />
+          <input value={f.price_min} onChange={(e) => setF({ ...f, price_min: e.target.value.replace(/\D/g, "") })} inputMode="numeric" className={`${input} tabular-nums`} />
         </Field>
         <Field label="Up to (₱)" hint="For a price range only">
-          <input value={f.price_max} onChange={set("price_max")} inputMode="numeric" pattern="\d*" className={`${input} tabular-nums`} />
+          <input value={f.price_max} onChange={(e) => setF({ ...f, price_max: e.target.value.replace(/\D/g, "") })} inputMode="numeric" className={`${input} tabular-nums`} />
         </Field>
         <Field label="Unit type">
           <input value={f.unit_type} onChange={set("unit_type")} placeholder="Studio, 1 bedroom, 2 bedroom…" maxLength={80} className={input} />
         </Field>
         <Field label="Floor area (sqm)">
-          <input value={f.floor_area} onChange={set("floor_area")} inputMode="decimal" pattern="\d*\.?\d*" className={`${input} tabular-nums`} />
+          <input value={f.floor_area} onChange={(e) => setF({ ...f, floor_area: e.target.value.replace(/[^\d.]/g, "") })} inputMode="decimal" className={`${input} tabular-nums`} />
         </Field>
         <div className="sm:col-span-2">
           <Field label="Description" hint="A blank line starts a new paragraph">

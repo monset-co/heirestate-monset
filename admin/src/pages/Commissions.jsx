@@ -107,6 +107,7 @@ export default function Commissions() {
       <Modal open={!!editing} onClose={() => setEditing(null)} title={editing?.id ? "Commission" : "Add sale"}>
         {editing && (
           <CommissionForm
+            key={editing.id ?? "new"} // "Add another release" starts a fresh form, not a copy
             row={editing}
             onSaved={(msg) => {
               setEditing(null);

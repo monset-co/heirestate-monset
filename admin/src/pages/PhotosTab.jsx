@@ -6,12 +6,25 @@ import { Empty, ErrorNote, btnDanger, btnGhost, card, input, ask } from "../ui";
 
 // A photo, shrunk in the browser to at most 2000px wide and sent as WebP: smaller uploads, the same
 // look on the sites, and no image service to pay for.
+// Its longer side capped (a tall screenshot too, under iPhone's canvas limit), and the canvas let go
+// at once so a batch doesn't run the phone out of canvas memory. Safari can't make WebP: a JPEG there.
 export async function shrink(file) {
-  const img = await createImageBitmap(file);
-  const scale = Math.min(1, 2000 / img.width);
+  const img = await createImageBitmap(file).catch(() => {
+    throw new Error(`${file.name}: this photo can't be read here. Save it as a JPEG and try again.`);
+  });
+  const scale = Math.min(1, 2000 / Math.max(img.width, img.height));
   const canvas = Object.assign(document.createElement("canvas"), { width: Math.round(img.width * scale), height: Math.round(img.height * scale) });
   canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.82));
+  img.close();
+  const as = (type) => new Promise((resolve) => canvas.toBlob(resolve, type, 0.82));
+  try {
+    let blob = await as("image/webp");
+    if (blob?.type !== "image/webp") blob = await as("image/jpeg");
+    if (!blob) throw new Error(`${file.name}: this photo couldn't be made smaller. Try again.`);
+    return blob;
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
 }
 
 // the bucket is private: the admin sees its photos through links signed for an hour
@@ -36,13 +49,16 @@ export default function PhotosTab({ listingId }) {
     const files = [...e.target.files];
     e.target.value = "";
     setError("");
+    if (!photos) return; // still loading: the order to add after isn't known yet
     let sort = photos.length ? Math.max(...photos.map((p) => p.sort)) + 1 : 0;
     let added = 0;
     for (const [i, file] of files.entries()) {
       setBusy(`Uploading ${i + 1} of ${files.length}…`);
-      const key = `${listingId}/${crypto.randomUUID()}.webp`;
+      let key;
       try {
-        await run(supabase.storage.from(PHOTOS).upload(key, await shrink(file), { contentType: "image/webp" }));
+        const small = await shrink(file);
+        key = `${listingId}/${crypto.randomUUID()}.${small.type === "image/webp" ? "webp" : "jpg"}`;
+        await run(supabase.storage.from(PHOTOS).upload(key, small, { contentType: small.type }));
         try {
           const p = await run(supabase.from("listing_photos").insert({ listing_id: listingId, storage_key: key, sort: sort++ }).select("id, storage_key, alt, sort").single());
           const [withUrl] = await signed([p]);
@@ -121,7 +137,7 @@ export default function PhotosTab({ listingId }) {
                   {i === 0 && <span className="label absolute top-2 left-2 rounded bg-navy px-2 py-1 text-cream">Cover</span>}
                 </div>
                 <div className="grid gap-3 p-3">
-                  <input defaultValue={p.alt ?? ""} onBlur={(e) => describe(p, e.target.value.trim())} placeholder="Describe the photo" aria-label={`Photo ${i + 1} description`} maxLength={200} className={input} />
+                  <input defaultValue={p.alt ?? ""} onBlur={(e) => describe(p, e.target.value.trim())} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} placeholder="Describe the photo" aria-label={`Photo ${i + 1} description`} maxLength={200} className={input} />
                   <div className="flex gap-2">
                     <button type="button" className={btnGhost} disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move photo ${i + 1} earlier`}>
                       <ArrowLeft className="size-4" aria-hidden />

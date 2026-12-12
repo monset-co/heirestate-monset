@@ -112,7 +112,7 @@ export default function Dashboard() {
                           <span className="min-w-0 flex-1">
                             <span className="block truncate font-medium text-fg">{l.name}</span>
                             <span className="block truncate text-xs text-muted">
-                              {l.interest} · {SITES[l.source_site] ?? l.source_site}
+                              {[l.interest, SITES[l.source_site] ?? l.source_site].filter(Boolean).join(" · ")}
                             </span>
                           </span>
                           <span className="text-xs whitespace-nowrap text-muted">{ago(l.created_at)}</span>

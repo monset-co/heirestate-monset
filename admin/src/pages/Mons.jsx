@@ -30,9 +30,18 @@ const UPLOADS = "mons-uploads";
 // the browser's own speech-to-text (Chrome, Edge, Safari; not Firefox, where the mic button hides)
 const Speech = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition);
 
+// the tab opened on the tap itself: opened after the link comes back, Safari blocks it
 async function openFile(f) {
-  const { signedUrl } = await run(supabase.storage.from(UPLOADS).createSignedUrl(f.path, 300));
-  window.open(signedUrl, "_blank", "noopener");
+  const tab = window.open("", "_blank");
+  if (tab) tab.opener = null;
+  try {
+    const { signedUrl } = await run(supabase.storage.from(UPLOADS).createSignedUrl(f.path, 300));
+    if (tab) tab.location.href = signedUrl;
+    else location.assign(signedUrl);
+  } catch (e) {
+    tab?.close();
+    throw e;
+  }
 }
 const isWord = (f) => /\.docx$/i.test(f.name);
 // what opens in the admin's own full-screen viewer (FilesTab's): the rest still opens in a tab
@@ -55,7 +64,9 @@ function DocPreview({ file, onClose }) {
     (async () => {
       try {
         const { signedUrl } = await run(supabase.storage.from(UPLOADS).createSignedUrl(file.path, 300));
-        const blob = await (await fetch(signedUrl)).blob();
+        const r = await fetch(signedUrl);
+        if (!r.ok) throw new Error("The file is gone or its link expired. Try again.");
+        const blob = await r.blob();
         if (!alive) return;
         href = URL.createObjectURL(blob);
         setState({ loading: true, href });
@@ -484,7 +495,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
                             <span className="truncate">{f.name}</span>
                             {inApp(f) && <span className="ml-auto shrink-0 text-xs font-normal text-muted">Open</span>}
                           </button>
-                          <button type="button" onClick={() => download(f).catch((e) => setError(e.message))} className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg" aria-label={`Download ${f.name}`}>
+                          <button type="button" onClick={() => (isDesign(f) ? setDesign(f) : download(f).catch((e) => setError(e.message)))} className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg" aria-label={`Download ${f.name}`}>
                             <Download className="size-4" aria-hidden />
                           </button>
                         </li>
