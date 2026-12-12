@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { supabase, run, every } from "../supabase";
 import { toast } from "../motion";
+import { useMe } from "../me";
 import { ErrorNote, Field, Select, btn, input } from "../ui";
 import { CATEGORIES, SOURCES, peso } from "../crm";
 import { AREAS, FURNISHING, KINDS, LANDMARKS, LOOKING_TO, RADII, SIZES, pesos, tidyMobile } from "../match";
@@ -71,6 +72,7 @@ export default function LeadForm({ lead, onSaved }) {
       () => {}
     );
   }, []);
+  const me = useMe();
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const handAdded = isNew || lead.source_site in SOURCES; // a site's form keeps its source
   const budget = pesos(f.budget);
@@ -99,6 +101,7 @@ export default function LeadForm({ lead, onSaved }) {
       near_km: f.near ? Number(f.near_km) : null,
     };
     if (handAdded) out.source_site = f.source_site;
+    if (isNew && me?.id) out.agent_id = me.id; // added by hand: it's theirs (site leads still go to the default agent)
     setBusy(true);
     try {
       const q = isNew ? supabase.from("leads").insert(out) : supabase.from("leads").update(out).eq("id", lead.id);

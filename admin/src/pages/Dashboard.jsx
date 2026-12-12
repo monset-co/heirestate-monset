@@ -29,20 +29,23 @@ export default function Dashboard() {
       every(() => supabase.from("leads").select("id, name, stage, interest, source_site, created_at, reserved_at").order("created_at", { ascending: false }).order("id")),
       every(() => supabase.from("lead_overview").select("id, last_contact_at, papers_verified").order("id")),
       every(() => supabase.from("commissions").select("sale_date, project, listing_id, unit_code, cancelled").order("id")),
-      run(supabase.from("reminders").select("id, body, due_at, lead_id, lead:leads(name)").is("done_at", null).lte("due_at", endOfToday.toISOString()).order("due_at")),
+      run(supabase.from("reminders").select("id, body, due_at, lead_id, agent_id, lead:leads(name, agent_id)").is("done_at", null).lte("due_at", endOfToday.toISOString()).order("due_at")),
     ]).then(([leads, overview, commissions, reminders]) => {
       const o = new Map(overview.map((r) => [r.id, r]));
       setData({ leads: leads.map((l) => ({ ...l, ...o.get(l.id) })), commissions, reminders });
     }, (e) => setError(e.message));
   }, []);
 
+  // follow-ups: your own (yours, or on your leads) unless Team is picked; kept on this device
+  const [scope, setScope] = useStored("dashboard-scope", "mine");
+  const reminders = data && (scope === "team" ? data.reminders : data.reminders.filter((r) => r.agent_id === me.id || r.lead?.agent_id === me.id));
   const week = Date.now() - 7 * 864e5;
   const year = String(new Date().getFullYear());
   const stats = data && [
     ["New inquiries · 7 days", data.leads.filter((l) => Date.parse(l.created_at) >= week).length, "/leads?list=all"],
     ["Open deals", data.leads.filter((l) => OPEN.includes(l.stage)).length, "/leads"],
     [`Sales in ${year}`, new Set(data.commissions.filter((c) => !c.cancelled && c.sale_date.startsWith(year)).map((c) => `${c.project ?? c.listing_id}:${c.unit_code}`)).size, "/commissions"],
-    ["Follow-ups due", data.reminders.length, "/leads"],
+    [scope === "team" ? "Follow-ups due · team" : "Your follow-ups due", reminders.length, "/leads"],
   ];
 
   return (
@@ -51,7 +54,19 @@ export default function Dashboard() {
         <h1 className="font-display text-[1.6rem] leading-tight md:text-[2.1rem] tracking-[-0.01em] text-ink">
           {greeting}, {me.name.split(/[ &]/)[0]}
         </h1>
-        <p className="mt-1 text-muted">{manila({ weekday: "long", month: "long", day: "numeric" }).format(new Date())}</p>
+        <p className="mt-1 flex flex-wrap items-center gap-3 text-muted">
+          {manila({ weekday: "long", month: "long", day: "numeric" }).format(new Date())}
+          <span role="group" aria-label="Whose follow-ups" className="inline-flex rounded-md border border-line p-0.5 text-xs">
+            {[
+              ["mine", "Mine"],
+              ["team", "Team"],
+            ].map(([v, label]) => (
+              <button key={v} type="button" aria-pressed={scope === v} onClick={() => setScope(v)} className={`press min-h-8 rounded px-3 font-medium ${scope === v ? "bg-navy text-cream" : "text-muted hover:text-fg"}`}>
+                {label}
+              </button>
+            ))}
+          </span>
+        </p>
       </div>
       <div className="mt-4">
         <ErrorNote error={error} />
@@ -61,7 +76,7 @@ export default function Dashboard() {
       {/* Phones: agents work from here, so notes, today and a new lead come first */}
       <div className="mt-4 grid grid-cols-1 gap-6 md:hidden">
         <QuickNote />
-        <Today reminders={data?.reminders} />
+        <Today reminders={reminders} />
         <QuickLead />
       </div>
 
@@ -92,7 +107,7 @@ export default function Dashboard() {
         <div className="stagger grid grid-cols-1 content-start gap-8">
           {/* phones see Today above */}
           <div className="hidden md:block">
-            <Today reminders={data?.reminders} />
+            <Today reminders={reminders} />
           </div>
           <NeedsYou leads={data?.leads} />
         </div>
@@ -207,7 +222,7 @@ function QuickNote() {
 function Today({ reminders: due }) {
   // ticked off here, without opening the lead
   const [ticked, setTicked] = useState(() => new Set());
-  const reminders = due.filter((r) => !ticked.has(r.id));
+  const reminders = due?.filter((r) => !ticked.has(r.id)); // undefined while the Dashboard loads
   const mark = (r, on) => setTicked((s) => (on ? new Set(s).add(r.id) : new Set([...s].filter((x) => x !== r.id))));
   async function done(r) {
     mark(r, true);
@@ -279,6 +294,7 @@ function Today({ reminders: due }) {
 
 // The fewest fields a lead needs; the rest is filled in on the lead's page later
 function QuickLead() {
+  const me = useMe(); // added here: theirs
   const navigate = useNavigate();
   const blank = { name: "", mobile: "", source_site: "whatsapp", looking: "", message: "" };
   const [f, setF] = useState(blank);
@@ -298,7 +314,7 @@ function QuickLead() {
       const l = await run(
         supabase
           .from("leads")
-          .insert({ name: f.name.trim(), mobile, source_site: f.source_site, message: f.message.trim() || null, looking_to, category: kindFor(looking_to, "pre-selling") })
+          .insert({ name: f.name.trim(), mobile, source_site: f.source_site, message: f.message.trim() || null, looking_to, category: kindFor(looking_to, "pre-selling"), agent_id: me?.id ?? null })
           .select("id, name")
           .single()
       );
