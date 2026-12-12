@@ -213,7 +213,10 @@ export default function Library({ shelf }) {
 
   async function view(f, present = false) {
     const kind = kindOf(f.file_name);
-    if (kind === "office" && !(await ask({ title: "Open in Microsoft's viewer?", body: "Word, Excel and PowerPoint files open in Microsoft's Office viewer, which fetches the file through a link that lasts 10 minutes.", yes: "Open it" }))) return;
+    if (kind === "office" && !localStorage.getItem("office-viewer-ok")) {
+      if (!(await ask({ title: "Open in Microsoft's viewer?", body: "Word, Excel and PowerPoint files open in Microsoft's Office viewer, which fetches the file through a link that lasts 10 minutes. You're asked once on this device.", yes: "Open it" }))) return;
+      localStorage.setItem("office-viewer-ok", "1");
+    }
     try {
       const url = await signed(f, kind === "office" ? 600 : 300);
       if (kind) setOpen({ file: f, url, present });

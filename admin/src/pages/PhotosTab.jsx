@@ -76,9 +76,14 @@ export default function PhotosTab({ listingId }) {
     if (added) toast(added === 1 ? "Photo added" : `${added} photos added`);
   }
 
-  async function move(i, by) {
+  function move(i, by) {
     const next = [...photos];
     [next[i], next[i + by]] = [next[i + by], next[i]];
+    return reorder(next);
+  }
+  // straight to the front, the rest in their order: one tap, not one arrow per place
+  const cover = (i) => reorder([photos[i], ...photos.filter((_, n) => n !== i)]);
+  async function reorder(next) {
     const numbered = next.map((p, n) => ({ ...p, sort: n }));
     setPhotos(numbered);
     try {
@@ -145,6 +150,11 @@ export default function PhotosTab({ listingId }) {
                     <button type="button" className={btnGhost} disabled={i === photos.length - 1} onClick={() => move(i, 1)} aria-label={`Move photo ${i + 1} later`}>
                       <ArrowRight className="size-4" aria-hidden />
                     </button>
+                    {i > 0 && (
+                      <button type="button" className={btnGhost} onClick={() => cover(i)}>
+                        Make cover
+                      </button>
+                    )}
                     <button type="button" className={`${btnDanger} ml-auto`} onClick={() => remove(p)}>
                       <Trash2 className="size-4" aria-hidden /> Remove
                     </button>

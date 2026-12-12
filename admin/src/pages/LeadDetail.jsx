@@ -1,4 +1,4 @@
-import { BellRing, CalendarPlus, ChevronLeft, Mail, MessageCircle, Pencil, Phone, Plus, Trash2 } from "lucide-react";
+import { BellRing, CalendarPlus, ChevronLeft, Mail, MessageCircle, Pencil, Phone, PhoneCall, Plus, Trash2 } from "lucide-react";
 import Matches, { Chip } from "./Matches";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -44,6 +44,9 @@ export default function LeadDetail() {
       alive = false;
     };
   }, [id]);
+
+  const me = useMe();
+  const refreshOverview = () => run(supabase.from("lead_overview").select("*").eq("id", lead.id).maybeSingle()).then(setOverview, () => {});
 
   // the Data Privacy Act: a person may ask for their details to be deleted
   async function remove() {
@@ -95,7 +98,17 @@ export default function LeadDetail() {
       <p className="mt-1 text-sm text-muted">
         {[CATEGORIES[lead.category], lead.interest, SITES[lead.source_site] ?? lead.source_site, when(lead.created_at)].filter(Boolean).join(" · ")}
       </p>
-      <FollowUp lead={lead} o={overview} onTab={(t) => setParams({ tab: t }, { replace: true })} />
+      <FollowUp
+        lead={lead}
+        o={overview}
+        onTab={(t) => setParams({ tab: t }, { replace: true })}
+        onRemind={(due) =>
+          remind(lead, me, due, "").then(
+            () => (refreshOverview(), toast(`Reminder set for ${when(due.toISOString())}`)),
+            (e) => setError(e.message)
+          )
+        }
+      />
       <div className="mt-3">
         <ErrorNote error={error} />
       </div>
@@ -106,11 +119,18 @@ export default function LeadDetail() {
         <Tabs label="Lead sections" items={TABS.map((t) => ({ id: t, title: t }))} value={tab} onChange={(t) => setParams({ tab: t }, { replace: true })} />
       </div>
       <TabPanel key={tab} className="mt-6">
-        {tab === "Overview" && <Overview lead={lead} onSaved={(l) => setLead({ ...lead, ...l })} onEdit={() => setEditing(true)} />}
+        {tab === "Overview" && (
+          <Overview
+            lead={lead}
+            onSaved={(l) => setLead((x) => ({ ...x, ...l }))}
+            onEdit={() => setEditing(true)}
+            onNote={(n) => (setNotes((ns) => [n, ...(ns ?? [])]), refreshOverview())}
+          />
+        )}
         {tab === "Notes" && <Notes leadId={lead.id} notes={notes} setNotes={setNotes} />}
         {tab === "Files" && <FilesTab leadId={lead.id} lead={lead} onChecked={(papers_verified) => setOverview((o) => o && { ...o, papers_verified })} />}
         {tab === "WhatsApp" && <LeadChat lead={lead} chat={chat} setChat={setChat} onNote={() => run(supabase.from("lead_notes").select(NOTE).eq("lead_id", lead.id).order("created_at", { ascending: false })).then(setNotes, () => {})} />}
-        {tab === "Reminders" && <Reminders lead={lead} onChange={() => run(supabase.from("lead_overview").select("*").eq("id", lead.id).maybeSingle()).then(setOverview, () => {})} />}
+        {tab === "Reminders" && <Reminders lead={lead} onChange={refreshOverview} />}
         {tab === "Activity" && <Activity lead={lead.id} />}
       </TabPanel>
 
@@ -153,7 +173,7 @@ function Temperature({ lead, onSaved }) {
 }
 
 // the line every CRM puts under a name: when we last spoke, what happens next, and the papers clock
-function FollowUp({ lead, o, onTab }) {
+function FollowUp({ lead, o, onTab, onRemind }) {
   if (!o) return null;
   const open = OPEN.includes(lead.stage);
   const days = lead.stage === "reserved" && papersDue(lead.reserved_at);
@@ -169,7 +189,16 @@ function FollowUp({ lead, o, onTab }) {
           Next: {o.next_step} · {ago(o.next_step_at)}
         </button>
       ) : (
-        open && <button type="button" onClick={() => onTab("Reminders")} className={`${link} text-accent-ink`}>No next step. Set a reminder</button>
+        open && (
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span className="text-accent-ink">No next step. Remind:</span>
+            {SOON.slice(1).map(([label, due]) => (
+              <button key={label} type="button" onClick={() => onRemind(due())} className="press min-h-8 rounded-full border border-line px-2.5 text-xs font-medium hover:bg-sunken">
+                {label}
+              </button>
+            ))}
+          </span>
+        )
       )}
       {days !== false && days != null && (
         <button type="button" onClick={() => onTab("Files")} className={`${link} ${o.papers_verified < ON_THE_CLOCK.length && days <= 7 ? "font-medium text-danger" : "text-fg"}`}>
@@ -207,32 +236,46 @@ function LeadChat({ lead, chat, setChat, onNote }) {
   );
 }
 
-function Overview({ lead, onSaved, onEdit }) {
-  const [deal, setDeal] = useState({ stage: lead.stage, lost_reason: lead.lost_reason ?? "", agent_id: lead.agent_id == null ? "" : String(lead.agent_id) });
+// The deal saves as it's picked, with Undo: no Save to press. Lost waits for its reason.
+function Overview({ lead, onSaved, onEdit, onNote }) {
+  const [losing, setLosing] = useState(false); // Lost picked, its reason not yet given
+  const [reason, setReason] = useState("");
   const [users, setUsers] = useState([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     run(supabase.from("admin_users").select("id, name").eq("active", true).order("name")).then(setUsers, (e) => setError(e.message));
   }, []);
-  const dirty = deal.stage !== lead.stage || deal.lost_reason !== (lead.lost_reason ?? "") || deal.agent_id !== (lead.agent_id == null ? "" : String(lead.agent_id));
+  const update = (patch) => run(supabase.from("leads").update(patch).eq("id", lead.id).select().single());
 
-  async function save(e) {
-    e.preventDefault();
-    setError("");
-    if (deal.stage === "lost" && !deal.lost_reason.trim()) return setError("Say why the deal was lost");
+  async function change(patch, said) {
+    const before = { stage: lead.stage, lost_reason: lead.lost_reason ?? null, agent_id: lead.agent_id };
     setBusy(true);
+    setError("");
     try {
-      const row = await run(
-        supabase
-          .from("leads")
-          .update({ stage: deal.stage, lost_reason: deal.stage === "lost" ? deal.lost_reason.trim() : null, agent_id: deal.agent_id ? Number(deal.agent_id) : null })
-          .eq("id", lead.id)
-          .select()
-          .single()
-      );
-      onSaved(row);
-      toast(row.stage !== lead.stage ? `Moved to ${STAGES[row.stage]}` : "Saved");
+      onSaved(await update(patch));
+      setLosing(false);
+      toast(said, { action: { label: "Undo", run: () => update(before).then(onSaved, (e) => setError(e.message)) } });
+    } catch (err) {
+      setError(err.message);
+    }
+    setBusy(false);
+  }
+  const pickStage = (stage) => (stage === "lost" ? setLosing(true) : (setLosing(false), stage !== lead.stage && change({ stage, lost_reason: null }, `Moved to ${STAGES[stage]}`)));
+  function lose(e) {
+    e.preventDefault();
+    if (!reason.trim()) return setError("Say why the deal was lost");
+    change({ stage: "lost", lost_reason: reason.trim() }, "Marked lost");
+  }
+
+  // a call made: noted (so "last contact" moves) and a new lead moves to Contacted
+  async function logCall() {
+    setBusy(true);
+    setError("");
+    try {
+      onNote(await run(supabase.from("lead_notes").insert({ lead_id: lead.id, body: "Called" }).select(NOTE).single()));
+      if (lead.stage === "new") return await change({ stage: "contacted" }, "Call logged. Moved to Contacted");
+      toast("Call logged");
     } catch (err) {
       setError(err.message);
     }
@@ -266,6 +309,9 @@ function Overview({ lead, onSaved, onEdit }) {
                 <Phone className="size-4" aria-hidden /> {lead.mobile}
               </a>
             )}
+            <button type="button" onClick={logCall} disabled={busy} className={btnGhost}>
+              <PhoneCall className="size-4" aria-hidden /> Log call
+            </button>
             {lead.email && (
               <a href={`mailto:${encodeURIComponent(lead.email)}`} className={`${btnGhost} min-w-0`}>
                 <Mail className="size-4 shrink-0" aria-hidden /> <span className="truncate">{lead.email}</span>
@@ -313,32 +359,56 @@ function Overview({ lead, onSaved, onEdit }) {
         </section>
       </div>
 
-      <form onSubmit={save} className={`${card} grid h-fit gap-4 p-5`}>
+      <form onSubmit={lose} className={`${card} grid h-fit gap-4 p-5`}>
         <h2 className="font-display text-xl text-ink">The deal</h2>
         <ErrorNote error={error} />
         <Field label="Stage">
-          <Select value={deal.stage} onChange={(e) => setDeal({ ...deal, stage: e.target.value })} className={input}>
+          <Select value={losing ? "lost" : lead.stage} onChange={(e) => pickStage(e.target.value)} disabled={busy} className={input}>
             {Object.entries(STAGES).map(([k, s]) => <option key={k} value={k}>{s}</option>)}
           </Select>
         </Field>
-        {deal.stage === "lost" && (
+        {(losing || lead.stage === "lost") && (
           <Field label="Why it was lost">
-            <input value={deal.lost_reason} onChange={(e) => setDeal({ ...deal, lost_reason: e.target.value })} maxLength={300} required placeholder="Bought elsewhere, budget, timing…" className={input} />
+            {losing ? (
+              <div className="flex gap-2">
+                <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} required autoFocus placeholder="Bought elsewhere, budget, timing…" className={input} />
+                <button className={btn} disabled={busy}>Mark lost</button>
+              </div>
+            ) : (
+              <p className="text-sm text-charcoal">{lead.lost_reason}</p>
+            )}
           </Field>
         )}
         <Field label="Agent">
-          <Select value={deal.agent_id} onChange={(e) => setDeal({ ...deal, agent_id: e.target.value })} className={input}>
+          <Select value={lead.agent_id == null ? "" : String(lead.agent_id)} disabled={busy} onChange={(e) => change({ agent_id: e.target.value ? Number(e.target.value) : null }, e.target.value ? `Given to ${users.find((u) => String(u.id) === e.target.value)?.name ?? "them"}` : "No agent now")} className={input}>
             <option value="">No one yet</option>
             {users.map((u) => <option key={u.id} value={String(u.id)}>{u.name}</option>)}
           </Select>
         </Field>
-        <button className={btn} disabled={busy || !dirty}>{busy ? "Saving…" : "Save"}</button>
       </form>
     </div>
     <Matches lead={lead} />
     </>
   );
 }
+
+// a reminder on this lead: its agent's, or (unassigned) whoever sets it; "Follow up" when no words
+const REMINDER = "id, body, due_at, done_at, emailed_at";
+const remind = (lead, me, due, body) =>
+  run(supabase.from("reminders").insert({ lead_id: lead.id, agent_id: lead.agent_id ?? me?.id, due_at: due.toISOString(), body: body.trim() || "Follow up" }).select(REMINDER).single());
+// one tap for the usual follow-ups
+const at = (days, hour) => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  d.setHours(hour, 0, 0, 0);
+  return d;
+};
+const SOON = [
+  ["In 3 hours", () => new Date(Date.now() + 3 * 36e5)],
+  ["Tomorrow 9 AM", () => at(1, 9)],
+  ["In 3 days", () => at(3, 9)],
+  ["Next week", () => at(7, 9)],
+];
 
 // the local date and time an <input type="datetime-local"> wants, a day from now
 const tomorrow = () => {
@@ -354,17 +424,15 @@ function Reminders({ lead, onChange }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    run(supabase.from("reminders").select("id, body, due_at, done_at, emailed_at").eq("lead_id", lead.id).order("due_at")).then(setList, (e) => setError(e.message));
+    run(supabase.from("reminders").select(REMINDER).eq("lead_id", lead.id).order("due_at")).then(setList, (e) => setError(e.message));
   }, [lead.id]);
 
   async function add(e) {
-    e.preventDefault();
+    e.preventDefault?.();
     setBusy(true);
     setError("");
     try {
-      const r = await run(
-        supabase.from("reminders").insert({ lead_id: lead.id, agent_id: lead.agent_id ?? me.id, due_at: new Date(f.due).toISOString(), body: f.body.trim() }).select("id, body, due_at, done_at, emailed_at").single()
-      );
+      const r = await remind(lead, me, e.due ?? new Date(f.due), f.body);
       setList((l) => [...(l ?? []), r].sort((a, b) => a.due_at.localeCompare(b.due_at)));
       setF({ due: tomorrow(), body: "" });
       onChange(); // the next step up top
@@ -409,11 +477,20 @@ function Reminders({ lead, onChange }) {
           <input type="datetime-local" required value={f.due} onChange={(e) => setF({ ...f, due: e.target.value })} className={input} />
         </Field>
         <Field label="Follow up on">
-          <input required maxLength={300} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} placeholder="Send the price list, confirm the viewing…" className={input} />
+          <input maxLength={300} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} placeholder="Follow up" className={input} />
         </Field>
         <button className={btn} disabled={busy}>
           <BellRing className="size-4" aria-hidden /> {busy ? "Setting…" : "Remind"}
         </button>
+        {/* one tap: set at that time, with what's typed (or "Follow up") */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:col-span-3">
+          <span className="text-xs text-muted">Or now for</span>
+          {SOON.map(([label, due]) => (
+            <button key={label} type="button" disabled={busy} onClick={() => add({ due: due() })} className="press min-h-9 rounded-full border border-line px-3 text-xs font-medium hover:bg-sunken">
+              {label}
+            </button>
+          ))}
+        </div>
       </form>
       <div className={card}>
         {!list ? (

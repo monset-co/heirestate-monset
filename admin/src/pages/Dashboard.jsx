@@ -204,7 +204,21 @@ function QuickNote() {
 }
 
 // Today: the Google Calendar bookings, then the follow-ups due
-function Today({ reminders }) {
+function Today({ reminders: due }) {
+  // ticked off here, without opening the lead
+  const [ticked, setTicked] = useState(() => new Set());
+  const reminders = due.filter((r) => !ticked.has(r.id));
+  const mark = (r, on) => setTicked((s) => (on ? new Set(s).add(r.id) : new Set([...s].filter((x) => x !== r.id))));
+  async function done(r) {
+    mark(r, true);
+    try {
+      await run(supabase.from("reminders").update({ done_at: new Date().toISOString() }).eq("id", r.id));
+      toast("Done", { action: { label: "Undo", run: () => run(supabase.from("reminders").update({ done_at: null }).eq("id", r.id)).then(() => mark(r, false), (e) => toast(e.message, { error: true })) } });
+    } catch (e) {
+      mark(r, false);
+      toast(e.message, { error: true });
+    }
+  }
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
   const [events, setEvents] = useState(null);
   const [off, setOff] = useState(false); // Google not connected, or unreachable
@@ -238,8 +252,11 @@ function Today({ reminders }) {
               </li>
             ))}
             {reminders.map((r) => (
-              <li key={`r${r.id}`}>
-                <Link to={`/leads/${r.lead_id}?tab=Reminders`} className="flex gap-3 px-4 py-3 transition-colors hover:bg-bg active:bg-sunken/60">
+              <li key={`r${r.id}`} className="flex items-center">
+                <label className="grid size-11 shrink-0 cursor-pointer place-items-center pl-2">
+                  <input type="checkbox" onChange={() => done(r)} aria-label={`Done: ${r.body}`} className="size-4 accent-navy" />
+                </label>
+                <Link to={`/leads/${r.lead_id}?tab=Reminders`} className="flex min-w-0 flex-1 gap-3 py-3 pr-4 pl-1 transition-colors hover:bg-bg active:bg-sunken/60">
                   <span className={`w-16 shrink-0 text-xs ${Date.parse(r.due_at) < Date.now() ? "font-medium text-danger" : "text-muted"}`}>Follow up</span>
                   <span className="min-w-0">
                     <span className="block truncate font-medium text-fg">{r.body}</span>

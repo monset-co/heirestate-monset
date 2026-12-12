@@ -597,6 +597,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
           <label className="flex-1">
             <span className="sr-only">Message Mons</span>
             <textarea
+              autoFocus={panel} // the panel opened to ask her something: type straight away
               rows={Math.min(6, text.split("\n").length)}
               maxLength={4000}
               value={text}

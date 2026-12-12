@@ -122,7 +122,9 @@ export default function Inventory() {
 
   const saved = (row, gone) => {
     setList((all) => (gone ? all.filter((r) => r.id !== row.id) : all.some((r) => r.id === row.id) ? all.map((r) => (r.id === row.id ? row : r)) : [row, ...all]));
-    setOpen(null);
+    // saved: back to the card (a new property's photos and papers go on it now), not closed
+    setOpen(gone ? null : row);
+    setEditing(false);
   };
 
   return (
@@ -309,7 +311,7 @@ export default function Inventory() {
       <Modal open={!!open} onClose={() => setOpen(null)} title={open?.id ? open.type || "Property" : "Add property"}>
         {open &&
           (editing ? (
-            <PropertyForm row={open} onSaved={saved} buildings={buildings} owners={[...new Set((list ?? []).map((r) => r.source).filter(Boolean))].sort((a, b) => a.localeCompare(b))} />
+            <PropertyForm row={open} onSaved={saved} onCancel={open.id ? () => setEditing(false) : null} buildings={buildings} owners={[...new Set((list ?? []).map((r) => r.source).filter(Boolean))].sort((a, b) => a.localeCompare(b))} />
           ) : (
             <PropertyView
               row={open}
@@ -675,7 +677,7 @@ function QuickStatus({ row: r, onChange }) {
 const FURNISHING = ["", "Fully furnished", "Semi-furnished", "Furnished", "Finished", "Unfurnished"];
 const TEXT = ["type", "location", "building", "price_text", "price_note", "furnishing", "specs", "inclusions", "payment_terms", "notes", "summary", "source", "source_url", "fb_post_note", "fb_post_url", "rph_code", "rph_url", "fh_code", "fh_url", "available_from", "fb_posted_on"];
 
-function PropertyForm({ row, onSaved, buildings = [], owners = [] }) {
+function PropertyForm({ row, onSaved, onCancel, buildings = [], owners = [] }) {
   const [f, setF] = useState(() => ({
     ...Object.fromEntries(TEXT.map((k) => [k, row[k] ?? ""])),
     status: row.status ?? [],
@@ -908,6 +910,11 @@ function PropertyForm({ row, onSaved, buildings = [], owners = [] }) {
 
       <div className="sticky bottom-0 -mx-1 flex items-center gap-2 bg-surface px-1 pt-2">
         <button className={btn} disabled={busy}>{busy ? "Saving…" : row.id ? "Save" : "Add property"}</button>
+        {onCancel && (
+          <button type="button" className={btnGhost} onClick={onCancel}>
+            Cancel
+          </button>
+        )}
         {row.id && (
           <button type="button" className={`${btnDanger} ml-auto`} onClick={remove}>
             <Trash2 className="size-4" aria-hidden /> Delete
@@ -939,7 +946,6 @@ function ToListing({ row: r }) {
     const slug = `${slugify(title).slice(0, 70)}-${r.id}`.replace(/^-+/, "");
     const [made] = await run(supabase.from("listings").select("id").eq("inventory_id", r.id));
     if (made) return navigate(`/listings/${made.id}`);
-    if (!(await ask({ title: "Put this on the websites?", body: "A draft listing is made from its type, place, price and write-up. Check it, add photos and the owner's authority, then publish it from Listings. Nothing shows on the sites until then.", yes: "Make the draft" }))) return;
     const rent = r.status.some((s) => s === "For Rent" || s === "Rented");
     const type = rent ? "rental" : /\blots?\b/i.test(r.type ?? "") && !/house/i.test(r.type ?? "") ? "lot" : "resale";
     const description = r.summary?.trim() || [r.specs && `Specs: ${r.specs}`, r.inclusions && `Inclusions: ${r.inclusions}`, r.payment_terms && `Payment terms: ${r.payment_terms}`, r.furnishing && `Furnishing: ${r.furnishing}`].filter(Boolean).join("\n\n");
@@ -950,8 +956,8 @@ function ToListing({ row: r }) {
         .select("id")
         .single()
     );
-    toast("Draft listing made. Check it and add photos, then publish.");
-    navigate(`/listings/${l.id}`);
+    toast("Draft listing made: nothing shows on the sites until it's published. Add its photos, then check Details.");
+    navigate(`/listings/${l.id}?tab=Photos`);
   }
   return (
     <button type="button" className={btnGhost} onClick={go} disabled={busy}>

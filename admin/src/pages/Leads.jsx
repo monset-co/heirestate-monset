@@ -1,4 +1,4 @@
-import { ChevronRight, Plus, Search, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, MessageCircle, Phone, Plus, Search, SlidersHorizontal } from "lucide-react";
 import { useMe } from "../me";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -175,6 +175,17 @@ export default function Leads() {
                           {l.name}
                         </Link>
                         {l.temperature && <Badge value={l.temperature}>{TEMPS[l.temperature]}</Badge>}
+                        {/* call or message them from the list, without opening the lead */}
+                        {l.mobile && (
+                          <span className="ml-auto flex shrink-0 gap-1">
+                            <a href={`tel:${l.mobile.replace(/[^\d+]/g, "")}`} aria-label={`Call ${l.name}`} className="press grid size-10 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg">
+                              <Phone className="size-4" aria-hidden />
+                            </a>
+                            <a href={`https://wa.me/${l.mobile.replace(/\D/g, "").replace(/^0/, "63")}`} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp ${l.name}`} className="press grid size-10 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg">
+                              <MessageCircle className="size-4" aria-hidden />
+                            </a>
+                          </span>
+                        )}
                       </span>
                       {/* what they want, in the lead page's colours: type, place, budget */}
                       <span className="mt-1 flex flex-wrap items-center gap-1">

@@ -8,7 +8,7 @@
 import { Bell, CalendarPlus, ChevronLeft, ChevronRight, ExternalLink, MapPin, Pencil, Plus, Repeat, Users, X } from "lucide-react";
 import { m as motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { api } from "../api";
 import { supabase, run, every } from "../supabase";
 import { Skeleton, spring, toast } from "../motion";
@@ -750,6 +750,7 @@ const lengthName = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr${m % 
 const minOf = (t) => Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16));
 
 function BookingForm({ value: b, onChange, onDone, disabled, seen }) {
+  const navigate = useNavigate();
   const known = useKnown(seen);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -787,7 +788,9 @@ function BookingForm({ value: b, onChange, onDone, disabled, seen }) {
     try {
       await api(b.id ? "google/update" : "google/book", b);
       const invited = b.guests.length ? " Google emails the guests." : "";
-      toast(b.id ? `Saved.${invited}` : `Booked.${invited}`);
+      // a viewing booked for a new or contacted lead moves them on to Viewing
+      const moved = !b.id && b.lead_id ? await run(supabase.from("leads").update({ stage: "viewing" }).eq("id", b.lead_id).in("stage", ["new", "contacted"]).select("id")).catch(() => []) : [];
+      toast(b.id ? `Saved.${invited}` : `Booked.${invited}${moved.length ? ` ${b.lead_name || "The lead"} moved to Viewing.` : ""}`, b.lead_id && !b.id ? { action: { label: "Open lead", run: () => navigate(`/leads/${b.lead_id}`) } } : undefined);
       onDone();
     } catch (err) {
       setError(err.message);
