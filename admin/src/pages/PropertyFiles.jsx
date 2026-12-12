@@ -2,11 +2,11 @@
 // tagged) and, for an Inventory property, its own photos. Shown on the property's card in the
 // Inventory and on a listing's Documents tab. Everything here is also on the Library pages, filed
 // under the property, and Mons can find, file and add to it.
-import { Download, ImagePlus, Tag, Trash2, Upload } from "lucide-react";
+import { Check, Download, ImagePlus, Tag, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { supabase, run } from "../supabase";
 import { toast } from "../motion";
-import { ErrorNote, Modal, ask, btnGhost } from "../ui";
+import { ErrorNote, Modal, ask, btn, btnGhost } from "../ui";
 import { BUCKET, FileIt, WITH_PROPERTY, addToLibrary, signed } from "./Library";
 import { ICON, Viewer, kindOf, size } from "./FilesTab";
 import { shrink } from "./PhotosTab";
@@ -19,6 +19,7 @@ export default function PropertyFiles({ inventoryId, listingId }) {
   const [busy, setBusy] = useState("");
   const [open, setOpen] = useState(null);
   const [filing, setFiling] = useState(null);
+  const [added, setAdded] = useState(false); // photos uploaded since it opened: offer Save
   const docPick = useRef(null);
   const photoPick = useRef(null);
 
@@ -54,6 +55,7 @@ export default function PropertyFiles({ inventoryId, listingId }) {
     setBusy("");
     if (failed.length) setError(failed.join(" · "));
     else toast(photo ? "Photos added" : "Added. Tag them so they're easy to find.");
+    if (photo && failed.length < all.length) setAdded(true);
   }
 
   async function view(f) {
@@ -137,6 +139,19 @@ export default function PropertyFiles({ inventoryId, listingId }) {
             </ul>
           )}
           <input ref={photoPick} type="file" multiple hidden accept="image/*" onChange={(e) => (add(e.target.files, true), (e.target.value = ""))} />
+          {added && !busy && (
+            <button
+              type="button"
+              className={`${btn} justify-self-end`}
+              onClick={(e) => {
+                setAdded(false);
+                toast("Photos saved");
+                e.currentTarget.closest("dialog")?.close(); // the property's card closes, done
+              }}
+            >
+              <Check className="size-4" aria-hidden /> Save
+            </button>
+          )}
         </section>
       )}
       {busy && <p className="text-xs text-muted">{busy}</p>}

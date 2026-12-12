@@ -114,7 +114,8 @@ export function Modal({ open, onClose, title, children, guard = true }) {
     <dialog
       ref={ref}
       onClose={onClose}
-      onInput={() => (dirty.current = true)}
+      // a file picked is uploaded and saved on the spot: nothing to throw away
+      onInput={(e) => e.target.type !== "file" && (dirty.current = true)}
       // picks made by tapping (a chip, a colour, a list option) are changes too; buttons outside a
       // form (Edit, Open, Share) aren't
       onClickCapture={(e) => {
