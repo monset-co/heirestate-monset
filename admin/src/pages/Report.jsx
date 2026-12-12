@@ -1,7 +1,7 @@
 import { ChevronLeft, Download, Printer } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { supabase, run } from "../supabase";
+import { supabase, run, every } from "../supabase";
 import { useMe } from "../me";
 import { SkeletonRows } from "../motion";
 import { ErrorNote, Field, btn, btnGhost, card, input } from "../ui";
@@ -24,7 +24,7 @@ export default function Report() {
   const [all, setAll] = useState(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    run(supabase.from("commissions").select("id, sale_date, received_on, project, listing_id, unit_code, gross, cancelled, listing:listings(title)")).then(setAll, (e) => setError(e.message));
+    every(() => supabase.from("commissions").select("id, sale_date, received_on, project, listing_id, unit_code, gross, cancelled, listing:listings(title)").order("id")).then(setAll, (e) => setError(e.message));
   }, []);
 
   const rows = useMemo(() => (all ? annexB(all, month) : []), [all, month]);

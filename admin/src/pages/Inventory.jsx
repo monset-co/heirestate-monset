@@ -4,6 +4,7 @@
 import { Check, ChevronDown, Copy, Download, ExternalLink, Globe, LayoutGrid, MapPin, Pencil, Plus, Search, SlidersHorizontal, Table2, Trash2 } from "lucide-react";
 import { Chip } from "./Matches";
 import PropertyFiles from "./PropertyFiles";
+import { BUCKET } from "./Library";
 import { AREAS, inArea, LANDMARK, LANDMARKS, RADII, distance } from "../match";
 // the map (Leaflet, ~45 KB) loads when one is first shown, not with the table
 const MapView = lazy(() => import("../MapView"));
@@ -19,7 +20,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { supabase, run, every } from "../supabase";
 import { api } from "../api";
 import { SkeletonRows, spring, toast } from "../motion";
-import { Badge, Empty, ErrorNote, Field, Modal, PageHeader, TabPanel, Tabs, btn, btnDanger, btnGhost, card, input, th, Select, ask, ShareButton, useDismiss, useStored } from "../ui";
+import { Badge, Empty, ErrorNote, Field, Modal, PageHeader, TabPanel, Tabs, btn, btnDanger, btnGhost, card, input, th, Select, ask, ShareButton, useDismiss, useStored, useLeaveGuard } from "../ui";
 import { peso } from "../crm";
 import { download, toCsv } from "../csv";
 import { slugify } from "../../../src/listings/rules.js";
@@ -335,7 +336,7 @@ export function PropertyView({ row: r, onEdit, onStatus }) {
     setWeb(null);
     if (!r.id) return;
     let alive = true;
-    run(supabase.from("listings").select("slug, project").like("slug", `%-${r.id}`).eq("published", true).neq("status", "hidden").limit(1)).then(
+    run(supabase.from("listings").select("slug, project").eq("inventory_id", r.id).eq("published", true).neq("status", "hidden").limit(1)).then(
       ([l]) => alive && setWeb(l ? `https://${l.project ? `${l.project}.` : ""}${DOMAIN}/listings/${l.slug}` : null),
       () => {}
     );
@@ -687,6 +688,9 @@ function PropertyForm({ row, onSaved, buildings = [], owners = [] }) {
     pos: row.lat != null ? [row.lat, row.lng] : null,
     geo: row.geo ?? null,
   }));
+  const [start] = useState(() => JSON.stringify(f));
+  // Back (a phone's swipe too) with the form half filled asks before it's thrown away
+  useLeaveGuard(JSON.stringify(f) !== start, "What you typed for this property isn't saved yet.");
   const [found, setFound] = useState(""); // what OpenStreetMap matched, shown under the map
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -742,8 +746,14 @@ function PropertyForm({ row, onSaved, buildings = [], owners = [] }) {
   }
 
   async function remove() {
-    if (!(await ask({ title: "Delete this property?", body: "It's removed from the inventory for good.", yes: "Delete", danger: true }))) return;
+    if (!(await ask({ title: "Delete this property?", body: "It's removed from the inventory for good, with its team photos. Its documents stay in the Library.", yes: "Delete", danger: true }))) return;
     try {
+      // its photos have no page of their own once it's gone: they go with it
+      const photos = await run(supabase.from("library_files").select("id, file_path").eq("inventory_id", row.id).eq("shelf", "photos"));
+      if (photos.length) {
+        await run(supabase.from("library_files").delete().in("id", photos.map((p) => p.id)));
+        await supabase.storage.from(BUCKET).remove(photos.map((p) => p.file_path));
+      }
       await run(supabase.from("inventory").delete().eq("id", row.id));
       onSaved(row, true);
       toast("Deleted");
@@ -927,7 +937,7 @@ function ToListing({ row: r }) {
   async function make() {
     const title = [r.type, r.building ? `at ${r.building}` : r.location?.split(",")[0]].filter(Boolean).join(" ").slice(0, 140) || `Property ${r.id}`;
     const slug = `${slugify(title).slice(0, 70)}-${r.id}`.replace(/^-+/, "");
-    const [made] = await run(supabase.from("listings").select("id").eq("slug", slug));
+    const [made] = await run(supabase.from("listings").select("id").eq("inventory_id", r.id));
     if (made) return navigate(`/listings/${made.id}`);
     if (!(await ask({ title: "Put this on the websites?", body: "A draft listing is made from its type, place, price and write-up. Check it, add photos and the owner's authority, then publish it from Listings. Nothing shows on the sites until then.", yes: "Make the draft" }))) return;
     const rent = r.status.some((s) => s === "For Rent" || s === "Rented");
@@ -936,7 +946,7 @@ function ToListing({ row: r }) {
     const l = await run(
       supabase
         .from("listings")
-        .insert({ title, slug, type, location: r.location?.slice(0, 200) || null, price_min: r.price ?? null, unit_type: r.type?.slice(0, 80) || null, description: description.slice(0, 8000) || null, status: "available", published: false })
+        .insert({ inventory_id: r.id, title, slug, type, location: r.location?.slice(0, 200) || null, price_min: r.price ?? null, unit_type: r.type?.slice(0, 80) || null, description: description.slice(0, 8000) || null, status: "available", published: false })
         .select("id")
         .single()
     );

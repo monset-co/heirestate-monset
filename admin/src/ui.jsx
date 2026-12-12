@@ -4,7 +4,9 @@ import { Check, ChevronDown, Copy, Mail, MessageCircle, Share2, X } from "lucide
 import { m as motion } from "motion/react";
 import { Children, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useBlocker } from "react-router";
 import { toast } from "./motion";
+import { supabase } from "./supabase";
 
 export const input =
   "w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-muted/80 outline-none transition-[border-color,box-shadow] duration-150 focus:border-accent focus:ring-3 focus:ring-accent/25 disabled:opacity-60";
@@ -568,3 +570,29 @@ export function useDismiss(ref, open, close) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 }
+
+// Unsaved changes: leaving (Back, another page, closing the window) asks first
+export function useLeaveGuard(dirty, body) {
+  const blocker = useBlocker(dirty);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    ask({ title: "Leave without saving?", body, yes: "Leave", no: "Keep editing", danger: true }).then((ok) => (ok ? blocker.proceed() : blocker.reset()));
+  }, [blocker]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [dirty]);
+}
+
+// A private photo's link runs out after an hour: one left on screen longer is signed again once,
+// when it fails to load
+export const resign = (bucket, path, done) => (e) => {
+  if (e.currentTarget.dataset.resigned) return;
+  e.currentTarget.dataset.resigned = "1";
+  supabase.storage
+    .from(bucket)
+    .createSignedUrl(path, 3600)
+    .then(({ data }) => data && done(data.signedUrl));
+};

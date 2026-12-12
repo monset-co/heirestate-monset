@@ -23,6 +23,9 @@ createRoot(document.getElementById("root")).render(
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  // an installed iPhone app can stay open for days without loading a page: look for a new version
+  // whenever it's brought back
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => undefined));
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (hadController) toast("A new version of the admin is ready.", { ms: 60_000, action: { label: "Reload", run: () => location.reload() } });
   });

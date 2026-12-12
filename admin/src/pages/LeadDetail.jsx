@@ -109,8 +109,8 @@ export default function LeadDetail() {
         {tab === "Overview" && <Overview lead={lead} onSaved={(l) => setLead({ ...lead, ...l })} onEdit={() => setEditing(true)} />}
         {tab === "Notes" && <Notes leadId={lead.id} notes={notes} setNotes={setNotes} />}
         {tab === "Files" && <FilesTab leadId={lead.id} lead={lead} onChecked={(papers_verified) => setOverview((o) => o && { ...o, papers_verified })} />}
-        {tab === "WhatsApp" && <LeadChat lead={lead} chat={chat} setChat={setChat} />}
-        {tab === "Reminders" && <Reminders lead={lead} />}
+        {tab === "WhatsApp" && <LeadChat lead={lead} chat={chat} setChat={setChat} onNote={() => run(supabase.from("lead_notes").select(NOTE).eq("lead_id", lead.id).order("created_at", { ascending: false })).then(setNotes, () => {})} />}
+        {tab === "Reminders" && <Reminders lead={lead} onChange={() => run(supabase.from("lead_overview").select("*").eq("id", lead.id).maybeSingle()).then(setOverview, () => {})} />}
         {tab === "Activity" && <Activity lead={lead.id} />}
       </TabPanel>
 
@@ -182,11 +182,11 @@ function FollowUp({ lead, o, onTab }) {
 }
 
 // Their WhatsApp chat, the same as in the inbox. No chat yet: open one from a phone with click-to-chat.
-function LeadChat({ lead, chat, setChat }) {
+function LeadChat({ lead, chat, setChat, onNote }) {
   if (chat)
     return (
       <div className={`${card} flex h-[min(42rem,calc(100dvh-14rem))] max-w-4xl flex-col overflow-hidden`}>
-        <Chat thread={chat} onChange={(row) => setChat({ ...chat, ...row })} />
+        <Chat thread={chat} onChange={(row) => setChat((c) => ({ ...c, ...row }))} onNote={onNote} />
       </div>
     );
   const digits = (lead.mobile ?? "").replace(/\D/g, "").replace(/^0/, "63");
@@ -347,7 +347,7 @@ const tomorrow = () => {
   return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
 };
 
-function Reminders({ lead }) {
+function Reminders({ lead, onChange }) {
   const me = useMe(); // an unassigned lead's reminder is yours, not everyone's
   const [list, setList] = useState(null);
   const [f, setF] = useState({ due: tomorrow(), body: "" });
@@ -367,6 +367,7 @@ function Reminders({ lead }) {
       );
       setList((l) => [...(l ?? []), r].sort((a, b) => a.due_at.localeCompare(b.due_at)));
       setF({ due: tomorrow(), body: "" });
+      onChange(); // the next step up top
       toast("Reminder set. It's emailed to the agent when it's due.");
     } catch (err) {
       setError(err.message);
@@ -379,6 +380,7 @@ function Reminders({ lead }) {
     setList((l) => l.map((x) => (x.id === r.id ? { ...x, done_at } : x)));
     try {
       await run(supabase.from("reminders").update({ done_at }).eq("id", r.id));
+      onChange();
     } catch (err) {
       setList((l) => l.map((x) => (x.id === r.id ? { ...x, done_at: r.done_at } : x))); // put it back as it was
       setError(err.message);
@@ -390,6 +392,7 @@ function Reminders({ lead }) {
     try {
       await run(supabase.from("reminders").delete().eq("id", r.id));
       setList((l) => l.filter((x) => x.id !== r.id));
+      onChange();
     } catch (err) {
       setError(err.message);
     }

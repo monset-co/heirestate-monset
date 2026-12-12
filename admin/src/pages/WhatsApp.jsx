@@ -4,7 +4,7 @@
 import { AlertCircle, Check, CheckCheck, ChevronLeft, Clock, Download, FolderInput, ImageIcon, Link2, Send, Sparkles, UserPlus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router";
-import { supabase, run } from "../supabase";
+import { supabase, run, every } from "../supabase";
 import { api } from "../api";
 import { SkeletonRows, toast } from "../motion";
 import { saveFile } from "./FilesTab";
@@ -85,7 +85,7 @@ export default function WhatsApp() {
   );
 }
 
-export function Chat({ thread, onChange }) {
+export function Chat({ thread, onChange, onNote }) {
   const [msgs, setMsgs] = useState(null);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -98,10 +98,16 @@ export function Chat({ thread, onChange }) {
     const ch = supabase
       .channel(`wa-messages-${thread.id}-${crypto.randomUUID()}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "wa_messages", filter: `thread_id=eq.${thread.id}` }, ({ eventType, new: n, old }) =>
-        eventType === "DELETE"
-          ? setMsgs((l) => l?.filter((m) => m.id !== old.id))
-          : n?.id && setMsgs((l) => l && merge(l, n).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))))
-      )
+      {
+        if (eventType === "DELETE") return setMsgs((l) => l?.filter((m) => m.id !== old.id));
+        if (!n?.id) return;
+        setMsgs((l) => l && merge(l, n).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))));
+        // they wrote while it's open: the reply window reopens here, and it's read, not unread
+        if (eventType === "INSERT" && n.direction === "in") {
+          onChange({ id: thread.id, last_inbound_at: n.created_at, unread: 0 });
+          run(supabase.from("wa_threads").update({ unread: 0 }).eq("id", thread.id)).catch(() => {});
+        }
+      })
       .subscribe();
     return () => supabase.removeChannel(ch);
   }, [thread.id]);
@@ -159,7 +165,7 @@ export function Chat({ thread, onChange }) {
 
       <div className="border-t border-line p-3">
         <ErrorNote error={error} />
-        <Copilot thread={thread} onDraft={(t) => setText(t)} canReply={open} />
+        <Copilot thread={thread} onDraft={(t) => setText(t)} canReply={open} onNote={onNote} />
         {open ? (
           <form onSubmit={send} className="mt-0 flex items-end gap-2">
             <label className="flex-1">
@@ -281,7 +287,7 @@ function Media({ m, leadId }) {
 
 // The copilot (Mons, mons.js whatsapp): drafts a reply into the box, or sums the chat up as a note on
 // the lead. It never sends on its own; an agent reads, edits and presses Send.
-function Copilot({ thread, onDraft, canReply }) {
+function Copilot({ thread, onDraft, canReply, onNote }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   async function ask(mode) {
@@ -292,7 +298,10 @@ function Copilot({ thread, onDraft, canReply }) {
       if (mode === "reply") {
         onDraft(out.text);
         toast("Mons drafted a reply. Read it and fill any [brackets] before you send.");
-      } else toast("Summary added to the lead's notes");
+      } else {
+        toast("Summary added to the lead's notes");
+        onNote?.(); // on the lead's page: it shows on its Notes at once
+      }
     } catch (e) {
       setError(e.message);
     }
@@ -412,7 +421,7 @@ function LeadLink({ thread, onChange }) {
         value={text}
         placeholder="Link to a lead: name or mobile"
         autoComplete="off"
-        onFocus={() => leads || run(supabase.from("leads").select("id, name, mobile").order("created_at", { ascending: false }).limit(2000)).then(setLeads, (e) => setError(e.message))}
+        onFocus={() => leads || every(() => supabase.from("leads").select("id, name, mobile").order("created_at", { ascending: false }).order("id")).then(setLeads, (e) => setError(e.message))}
         onChange={(e) => {
           setText(e.target.value);
           const hit = leads?.find((l) => optionOf(l) === e.target.value);

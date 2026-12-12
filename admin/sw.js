@@ -14,7 +14,9 @@ self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      // the last version's files are kept one deploy longer: a tab still open on it can load its next
+      // page from them, instead of reloading mid-edit; the "new version" toast offers the reload
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).slice(0, -1).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -47,9 +49,19 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
-  // pages: network first, so a deploy shows at once; the kept shell when offline
+  // pages: network first, so a deploy shows at once; the kept shell when offline, or when the network
+  // hasn't answered in 3 s (a weak signal shouldn't hold the app on its splash)
   if (req.mode === "navigate") {
-    e.respondWith(fetch(req).catch(() => caches.match("/index.html")));
+    const shell = () => caches.match("/index.html");
+    e.respondWith(
+      new Promise((done) => {
+        const slow = setTimeout(() => shell().then((hit) => hit && done(hit)), 3000);
+        fetch(req).then(
+          (res) => (clearTimeout(slow), done(res)),
+          () => (clearTimeout(slow), shell().then((hit) => done(hit ?? Response.error())))
+        );
+      })
+    );
     return;
   }
   // hashed files never change: kept copy first; one not kept at install is kept on first use

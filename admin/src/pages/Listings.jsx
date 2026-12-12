@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { supabase, run, PHOTOS } from "../supabase";
 import { Live, LiveTr, SkeletonRows } from "../motion";
-import { Badge, Empty, ErrorNote, Field, Modal, PageHeader, btn, card, input, th, Select } from "../ui";
+import { Badge, Empty, ErrorNote, Field, Modal, PageHeader, btn, card, input, th, Select, resign } from "../ui";
 import { STATUSES, TYPES, price } from "../../../src/listings/types.js";
 import { shape, check } from "../../../src/listings/rules.js";
 import { order, projects } from "../../../src/projects.js";
@@ -30,7 +30,7 @@ export default function Listings() {
       // a storage hiccup costs the covers, not the whole list
       const signed = keys.length ? await run(supabase.storage.from(PHOTOS).createSignedUrls(keys, 3600)).catch(() => []) : [];
       for (const x of signed) covers.set(x.path, { url: x.signedUrl, until: Date.now() + 3600e3 });
-      setList(ls.map((l) => ({ ...l, cover: covers.get(first(l))?.url })));
+      setList(ls.map((l) => ({ ...l, cover: covers.get(first(l))?.url, coverKey: first(l) })));
     }, (e) => setError(e.message));
   }, []);
 
@@ -106,7 +106,7 @@ export default function Listings() {
                     <td className="w-full max-w-0 px-4 py-3">
                       <div className="flex items-center gap-3">
                         <div className="h-11 w-16 shrink-0 overflow-hidden rounded bg-sunken">
-                          {l.cover && <img src={l.cover} alt="" loading="lazy" className="h-full w-full object-cover" />}
+                          {l.cover && <img src={l.cover} alt="" loading="lazy" onError={resign(PHOTOS, l.coverKey, (url) => setList((ls) => ls.map((x) => (x.id === l.id ? { ...x, cover: url } : x))))} className="h-full w-full object-cover" />}
                         </div>
                         <div className="min-w-0">
                           <Link to={`/listings/${l.id}`} className="block truncate font-medium text-fg outline-offset-4 group-hover:text-accent-ink">

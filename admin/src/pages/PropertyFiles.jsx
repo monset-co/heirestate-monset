@@ -6,7 +6,7 @@ import { Check, Download, ImagePlus, Tag, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { supabase, run } from "../supabase";
 import { toast } from "../motion";
-import { ErrorNote, Modal, ask, btn, btnGhost } from "../ui";
+import { ErrorNote, Modal, ask, btn, btnGhost, resign } from "../ui";
 import { BUCKET, FileIt, WITH_PROPERTY, addToLibrary, signed } from "./Library";
 import { ICON, Viewer, kindOf, size } from "./FilesTab";
 import { shrink } from "./PhotosTab";
@@ -130,7 +130,7 @@ export default function PropertyFiles({ inventoryId, listingId }) {
               {photos.map((p) => (
                 <li key={p.id} className="group relative aspect-square overflow-hidden rounded-md bg-sunken">
                   <button type="button" onClick={() => view(p)} className="size-full" aria-label={`Open ${p.file_name}`}>
-                    {urls[p.file_path] && <img src={urls[p.file_path]} alt={p.file_name} loading="lazy" className="size-full object-cover" />}
+                    {urls[p.file_path] && <img src={urls[p.file_path]} alt={p.file_name} loading="lazy" onError={resign(BUCKET, p.file_path, (url) => setUrls((u) => ({ ...u, [p.file_path]: url })))} className="size-full object-cover" />}
                   </button>
                   <button type="button" onClick={() => remove(p)} className="absolute top-1 right-1 grid size-7 place-items-center rounded-md bg-navy-deep/70 text-cream opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Delete ${p.file_name}`}>
                     <Trash2 className="size-3.5" />

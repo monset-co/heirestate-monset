@@ -7,7 +7,7 @@ import { Check, Flag, Lock, Trash2, UserRound } from "lucide-react";
 import { animate, m as motion, useMotionValue, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { supabase, run } from "../supabase";
+import { supabase, run, every } from "../supabase";
 import { useMe } from "../me";
 import { api } from "../api";
 import { Live, LiveLi, SkeletonRows, spring, toast } from "../motion";
@@ -44,7 +44,7 @@ export default function Notes() {
     Promise.all([
       run(supabase.from("tasks").select(TASK).order("created_at", { ascending: false })),
       run(supabase.from("admin_users").select("email, name").eq("active", true).order("name")),
-      run(supabase.from("leads").select("id, name").order("name")),
+      every(() => supabase.from("leads").select("id, name").order("name").order("id")), // past the 1,000 a page
     ]).then(([t, p, l]) => (setTasks(t), setPeople(p), setLeads(l)), (e) => setError(e.message));
   }, []);
 
