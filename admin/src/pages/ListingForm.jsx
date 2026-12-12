@@ -10,6 +10,17 @@ const EMPTY = { title: "", slug: "", type: "project_unit", project: "", location
 // the form holds strings; shape() turns them back into the columns' numbers and nulls
 const toForm = (l) => Object.fromEntries(Object.keys(EMPTY).map((k) => [k, typeof EMPTY[k] === "boolean" ? !!l[k] : l[k] == null ? "" : String(l[k])]));
 
+// Published straight from the listing's header, through the same checks as the form's Save. What
+// stands in the way comes back as the error, said as the form says it.
+export async function publish(listing) {
+  const b = await run(supabase.from("settings").select("key, value").in("key", ["broker_name", "broker_prc_no"]));
+  const broker = Object.fromEntries(b.map((r) => [r.key, r.value]));
+  const l = shape({ ...toForm(listing), published: true }, listing);
+  const why = check(l, listing, broker, order);
+  if (why) throw new Error(why);
+  return run(supabase.from("listings").update(l).eq("id", listing.id).select().single());
+}
+
 function Section({ title, children }) {
   return (
     <fieldset className={`${card} grid gap-4 p-5 sm:grid-cols-2`}>

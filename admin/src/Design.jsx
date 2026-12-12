@@ -605,6 +605,17 @@ export function DesignView({ file, onClose }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [ready, setReady] = useState(null); // { blob, name } made on a phone, waiting for a tap to save
+  // a single design on a phone: its PNG made while it's being looked at, so Download opens the share
+  // sheet on the first tap (a deck isn't: all its slides at once is too much for an iPhone)
+  const [png, setPng] = useState(null);
+  useEffect(() => {
+    if (!d || d.slides || !matchMedia("(pointer: coarse)").matches) return;
+    let alive = true;
+    pictureOf(d, "image/png").then((blob) => alive && setPng({ blob, name: `${base(file)}.png` }), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [d]);
   useEffect(() => {
     let made;
     let alive = true;
@@ -674,7 +685,7 @@ export function DesignView({ file, onClose }) {
             </>
           ) : (
             <>
-              <button type="button" className={btn} disabled={!d || !!busy} onClick={go("png", async (f, x) => ({ blob: await pictureOf(x, "image/png"), name: `${base(f)}.png` }))}>
+              <button type="button" className={btn} disabled={!d || !!busy} onClick={png ? () => save(png.blob, png.name).catch((e) => setError(e.message)) : go("png", async (f, x) => ({ blob: await pictureOf(x, "image/png"), name: `${base(f)}.png` }))}>
                 <Download className="size-4" aria-hidden /> {busy === "png" ? "Saving…" : "Download PNG"}
               </button>
               <button type="button" className={btnGhost} disabled={!d || !!busy} onClick={go("pdf", downloadPdf)}>

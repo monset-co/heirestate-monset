@@ -393,7 +393,11 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   }
 
   // one of her small changes taken back (mons.js undo); the message shows it struck through
+  const [undoing, setUndoing] = useState(() => new Set()); // a double tap sends one undo, not two
   async function undo(id, index) {
+    const k = `${id}:${index}`;
+    if (undoing.has(k)) return;
+    setUndoing((s) => new Set(s).add(k));
     setError("");
     try {
       const { changes } = await api("mons/undo", { id, index });
@@ -402,6 +406,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
     } catch (err) {
       setError(err.message);
     }
+    setUndoing((s) => new Set([...s].filter((x) => x !== k)));
   }
 
   return (
@@ -473,7 +478,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
                     <button
                       type="button"
                       onClick={() => navigator.clipboard.writeText(plain(m.body)).then(() => toast("Copied, ready to paste"), () => setError("This browser wouldn't copy it. Select the text instead."))}
-                      className="press -mb-1 mt-1 inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-muted hover:bg-bg hover:text-fg"
+                      className="press -mb-1 mt-1 inline-flex items-center gap-1 rounded px-1.5 py-1 pointer-coarse:px-3 pointer-coarse:py-3 text-xs text-muted hover:bg-bg hover:text-fg"
                     >
                       <Copy className="size-3.5" aria-hidden /> Copy
                     </button>
@@ -495,7 +500,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
                             <span className="truncate">{f.name}</span>
                             {inApp(f) && <span className="ml-auto shrink-0 text-xs font-normal text-muted">Open</span>}
                           </button>
-                          <button type="button" onClick={() => (isDesign(f) ? setDesign(f) : download(f).catch((e) => setError(e.message)))} className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg" aria-label={`Download ${f.name}`}>
+                          <button type="button" onClick={() => (isDesign(f) ? setDesign(f) : download(f).catch((e) => setError(e.message)))} className="grid size-9 pointer-coarse:size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg" aria-label={`Download ${f.name}`}>
                             <Download className="size-4" aria-hidden />
                           </button>
                         </li>
@@ -517,7 +522,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
                             </Link>
                           )}
                           {c.undo?.length > 0 && !c.undone && (
-                            <button type="button" onClick={() => undo(m.id, i)} className="-my-1 shrink-0 rounded px-1.5 py-1 font-medium text-accent-ink hover:bg-sunken" aria-label={`Undo: ${c.text}`}>
+                            <button type="button" onClick={() => undo(m.id, i)} disabled={undoing.has(`${m.id}:${i}`)} className="-my-1 shrink-0 rounded px-1.5 py-1 pointer-coarse:px-3 pointer-coarse:py-3 font-medium text-accent-ink hover:bg-sunken disabled:opacity-50" aria-label={`Undo: ${c.text}`}>
                               Undo
                             </button>
                           )}

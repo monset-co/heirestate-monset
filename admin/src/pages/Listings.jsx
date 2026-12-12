@@ -2,7 +2,7 @@ import { ChevronRight, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { supabase, run, PHOTOS } from "../supabase";
-import { Live, LiveTr, SkeletonRows } from "../motion";
+import { Live, LiveTr, SkeletonRows, toast } from "../motion";
 import { Badge, Empty, ErrorNote, Field, Modal, PageHeader, btn, card, input, th, Select, resign } from "../ui";
 import { STATUSES, TYPES, price } from "../../../src/listings/types.js";
 import { shape, check } from "../../../src/listings/rules.js";
@@ -47,6 +47,19 @@ export default function Listings() {
     [list, q.text, q.type, q.status]
   );
   const set = (k) => (e) => setQ({ ...q, [k]: e.target.value });
+
+  async function setStatus(l, status) {
+    const put = (v) => setList((ls) => ls.map((x) => (x.id === l.id ? { ...x, status: v } : x)));
+    const save = (v) => run(supabase.from("listings").update({ status: v }).eq("id", l.id));
+    put(status);
+    try {
+      await save(status);
+      toast(`${l.title}: ${STATUSES[status]}`, { action: { label: "Undo", run: () => save(l.status).then(() => put(l.status), (e) => toast(e.message, { error: true })) } });
+    } catch (e) {
+      put(l.status);
+      toast(e.message, { error: true });
+    }
+  }
 
   return (
     <>
@@ -101,7 +114,7 @@ export default function Listings() {
               <Live>
                 {shown.map((l, i) => (
                   // the whole row opens the listing; the title stays a real link for keyboard and new tabs
-                  <LiveTr key={l.id} i={i} onClick={(e) => !e.target.closest("a") && navigate(`/listings/${l.id}`)} className="group cursor-pointer transition-colors hover:bg-bg active:bg-sunken">
+                  <LiveTr key={l.id} i={i} onClick={(e) => !e.target.closest("a, select") && navigate(`/listings/${l.id}`)} className="group cursor-pointer transition-colors hover:bg-bg active:bg-sunken">
                     {/* w-full max-w-0: the cell takes the spare width but lets long titles truncate */}
                     <td className="w-full max-w-0 px-4 py-3">
                       <div className="flex items-center gap-3">
@@ -122,7 +135,15 @@ export default function Listings() {
                     </td>
                     <td className="px-4 py-3">
                       <span className="flex items-center justify-between gap-2">
-                        <Badge value={l.status} />
+                        {/* its status changed here, without opening it */}
+                        <select
+                          value={l.status}
+                          onChange={(e) => setStatus(l, e.target.value)}
+                          aria-label={`Status of ${l.title}`}
+                          className="min-h-9 cursor-pointer rounded-md border border-line bg-surface px-2 text-xs font-medium text-fg"
+                        >
+                          {Object.entries(STATUSES).map(([k, s]) => <option key={k} value={k}>{s}</option>)}
+                        </select>
                         <ChevronRight className="size-4 text-muted/50 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-muted" aria-hidden />
                       </span>
                     </td>

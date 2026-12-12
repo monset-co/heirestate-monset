@@ -6,7 +6,7 @@ import { Check, Download, ImagePlus, Tag, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { supabase, run } from "../supabase";
 import { toast } from "../motion";
-import { ErrorNote, Modal, ask, btn, btnGhost, resign, deleteWithUndo, putBack } from "../ui";
+import { ErrorNote, Modal, ask, btn, btnDanger, btnGhost, resign, deleteWithUndo, putBack } from "../ui";
 import { BUCKET, FileIt, WITH_PROPERTY, addToLibrary, signed } from "./Library";
 import { ICON, Viewer, kindOf, size } from "./FilesTab";
 import { shrink } from "./PhotosTab";
@@ -19,7 +19,8 @@ export default function PropertyFiles({ inventoryId, listingId }) {
   const [busy, setBusy] = useState("");
   const [open, setOpen] = useState(null);
   const [filing, setFiling] = useState(null);
-  const [added, setAdded] = useState(false); // photos uploaded since it opened: offer Save
+  const [added, setAdded] = useState(false);
+  const [picked, setPicked] = useState(null); // photos ticked to delete together; null when not selecting // photos uploaded since it opened: offer Save
   const docPick = useRef(null);
   const photoPick = useRef(null);
 
@@ -43,19 +44,22 @@ export default function PropertyFiles({ inventoryId, listingId }) {
     const all = [...list];
     setError("");
     const failed = [];
+    const docs = [];
     for (const [i, file] of all.entries()) {
       setBusy(`Adding ${i + 1} of ${all.length}…`);
       try {
         const small = photo && (await shrink(file));
         const row = photo ? await addToLibrary("photos", small, link, `${file.name.replace(/\.[^.]+$/, "")}.${small.type === "image/webp" ? "webp" : "jpg"}`) : await addToLibrary("documents", file, link);
         setFiles((fs) => [row, ...(fs ?? [])]);
+        if (!photo) docs.push(row);
       } catch (err) {
         failed.push(err.message);
       }
     }
     setBusy("");
     if (failed.length) setError(failed.join(" · "));
-    else toast(photo ? "Photos added" : "Added. Tag them so they're easy to find.");
+    else toast(photo ? "Photos added" : "Added");
+    if (docs.length) setFiling({ ...docs[0], batch: docs }); // tagged together, straight away
     if (photo && failed.length < all.length) setAdded(true);
   }
 
@@ -80,7 +84,20 @@ export default function PropertyFiles({ inventoryId, listingId }) {
     });
   }
 
-  const small = "press grid size-8 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg";
+  function removePicked() {
+    const gone = files.filter((f) => picked.has(f.id));
+    setPicked(null);
+    deleteWithUndo(`${gone.length} ${gone.length === 1 ? "photo" : "photos"} deleted`, {
+      hide: () => setFiles((fs) => fs.filter((x) => !gone.includes(x))),
+      restore: () => setFiles((fs) => gone.reduce((all, f) => putBack(f)(all), fs)),
+      commit: async () => {
+        await run(supabase.from("library_files").delete().in("id", gone.map((f) => f.id)));
+        await supabase.storage.from(BUCKET).remove(gone.map((f) => f.file_path));
+      },
+    });
+  }
+
+  const small = "press grid size-8 pointer-coarse:size-11 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg";
   return (
     <div className="grid gap-4 text-sm">
       <section className="grid gap-2">
@@ -120,19 +137,47 @@ export default function PropertyFiles({ inventoryId, listingId }) {
         <section className="grid gap-2">
           <div className="flex items-center justify-between gap-2">
             <p className="label text-muted">Photos {photos.length > 0 && <span className="tabular-nums">· {photos.length}</span>}</p>
-            <button type="button" className={`${btnGhost} px-3 py-1.5 text-xs`} onClick={() => photoPick.current.click()} disabled={!!busy}>
-              <ImagePlus className="size-3.5" aria-hidden /> Add photos
-            </button>
+            <span className="flex gap-2">
+              {/* several at once: tap the photos, then delete them together */}
+              {picked ? (
+                <>
+                  <button type="button" className={`${btnGhost} px-3 py-1.5 text-xs`} onClick={() => setPicked(null)}>
+                    Cancel
+                  </button>
+                  <button type="button" className={`${btnDanger} px-3 py-1.5 text-xs`} disabled={!picked.size} onClick={removePicked}>
+                    <Trash2 className="size-3.5" aria-hidden /> Delete {picked.size || ""}
+                  </button>
+                </>
+              ) : (
+                <>
+                  {photos.length > 1 && (
+                    <button type="button" className={`${btnGhost} px-3 py-1.5 text-xs`} onClick={() => setPicked(new Set())}>
+                      Select
+                    </button>
+                  )}
+                  <button type="button" className={`${btnGhost} px-3 py-1.5 text-xs`} onClick={() => photoPick.current.click()} disabled={!!busy}>
+                    <ImagePlus className="size-3.5" aria-hidden /> Add photos
+                  </button>
+                </>
+              )}
+            </span>
           </div>
           {files && !photos.length && <p className="text-xs text-muted">No photos yet. They're the team's own: the website's photos are on its listing.</p>}
           {photos.length > 0 && (
             <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
               {photos.map((p) => (
                 <li key={p.id} className="group relative aspect-square overflow-hidden rounded-md bg-sunken">
-                  <button type="button" onClick={() => view(p)} className="size-full" aria-label={`Open ${p.file_name}`}>
+                  <button
+                    type="button"
+                    onClick={() => (picked ? setPicked((s) => (s.has(p.id) ? new Set([...s].filter((x) => x !== p.id)) : new Set(s).add(p.id))) : view(p))}
+                    aria-pressed={picked ? picked.has(p.id) : undefined}
+                    className={`size-full ${picked?.has(p.id) ? "opacity-60 ring-4 ring-gold ring-inset" : ""}`}
+                    aria-label={picked ? `Select ${p.file_name}` : `Open ${p.file_name}`}
+                  >
                     {urls[p.file_path] && <img src={urls[p.file_path]} alt={p.file_name} loading="lazy" onError={resign(BUCKET, p.file_path, (url) => setUrls((u) => ({ ...u, [p.file_path]: url })))} className="size-full object-cover" />}
                   </button>
-                  <button type="button" onClick={() => remove(p)} className="absolute top-1 right-1 grid size-7 place-items-center rounded-md bg-navy-deep/70 text-cream opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Delete ${p.file_name}`}>
+                  {picked?.has(p.id) && <Check className="pointer-events-none absolute top-1.5 left-1.5 size-5 rounded-full bg-gold p-0.5 text-navy" aria-hidden />}
+                  <button type="button" onClick={() => remove(p)} hidden={!!picked} className="absolute top-1 right-1 grid size-7 pointer-coarse:size-10 place-items-center rounded-md bg-navy-deep/70 text-cream opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Delete ${p.file_name}`}>
                     <Trash2 className="size-3.5" />
                   </button>
                 </li>
@@ -157,7 +202,7 @@ export default function PropertyFiles({ inventoryId, listingId }) {
       {busy && <p className="text-xs text-muted">{busy}</p>}
       <ErrorNote error={error} />
       {open && <Viewer {...open} onClose={() => setOpen(null)} />}
-      <Modal open={!!filing} onClose={() => setFiling(null)} title="Tag and file">
+      <Modal open={!!filing} onClose={() => setFiling(null)} title={filing?.batch?.length > 1 ? `Tag and file ${filing.batch.length} files` : "Tag and file"}>
         {filing && (
           <FileIt
             file={filing}

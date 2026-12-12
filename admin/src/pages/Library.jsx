@@ -115,8 +115,10 @@ export function FileIt({ file, onSaved }) {
     setBusy(true);
     try {
       const link = { inventory_id: m?.[1] === "Property" ? Number(m[2]) : null, listing_id: m?.[1] === "Listing" ? Number(m[2]) : null };
-      onSaved(await run(supabase.from("library_files").update({ tags, ...link }).eq("id", file.id).select(WITH_PROPERTY).single()));
-      toast("Filed");
+      const ids = (file.batch ?? [file]).map((f) => f.id);
+      const rows = await run(supabase.from("library_files").update({ tags, ...link }).in("id", ids).select(WITH_PROPERTY));
+      rows.forEach(onSaved);
+      toast(rows.length > 1 ? `${rows.length} files filed` : "Filed");
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -125,7 +127,7 @@ export function FileIt({ file, onSaved }) {
   const toggle = (t) => setTags((ts) => (ts.includes(t) ? ts.filter((x) => x !== t) : [...ts, t].slice(0, 12)));
   return (
     <form onSubmit={save} className="grid gap-4 text-sm">
-      <p className="truncate text-muted">{file.file_name}</p>
+      <p className="truncate text-muted">{(file.batch ?? [file]).map((f) => f.file_name).join(", ")}</p>
       <label className="grid gap-1.5">
         <span className="label text-ink">Property or listing</span>
         <input list="library-places" value={where} onChange={(e) => setWhere(e.target.value)} placeholder="Type a building, unit or listing…" className={input} />
@@ -195,20 +197,24 @@ export default function Library({ shelf }) {
       if (!files.length) return;
     }
     const failed = [];
-    let done = 0;
+    const added = [];
     for (const [i, file] of files.entries()) {
       setBusy({ at: i, of: files.length });
       try {
         const row = await addToLibrary(shelf, file);
         setFiles((fs) => [row, ...(fs ?? [])]);
-        done++;
+        added.push(row);
       } catch (err) {
         failed.push(err.message);
       }
     }
     setBusy(null);
     if (failed.length) setError(failed.join(" · "));
-    if (done) toast(`${done === 1 ? "File" : `${done} files`} added`);
+    // then tagged and filed together, not one by one
+    if (added.length) {
+      toast(`${added.length === 1 ? "File" : `${added.length} files`} added`);
+      setFiling({ ...added[0], batch: added });
+    }
   }
 
   async function view(f, present = false) {
@@ -297,7 +303,7 @@ export default function Library({ shelf }) {
   const inFolder = new Set(folders.flatMap((d) => d.files.map((f) => f.id)));
   const loose = shown?.filter((f) => !inFolder.has(f.id));
   const filtering = !!(q || kind || by || tag);
-  const small = "press grid size-9 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg";
+  const small = "press grid size-9 pointer-coarse:size-11 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg";
 
   // one file's row: open it, its tags and property, then tag, rename, download, delete
   const fileRow = (f, i) => {
@@ -473,7 +479,7 @@ export default function Library({ shelf }) {
 
       {over && <div aria-hidden className="pointer-events-none absolute -inset-3 z-20 rounded-2xl ring-2 ring-gold/40" />}
       {open && <Viewer {...open} onClose={() => setOpen(null)} />}
-      <Modal open={!!filing} onClose={() => setFiling(null)} title="Tag and file">
+      <Modal open={!!filing} onClose={() => setFiling(null)} title={filing?.batch?.length > 1 ? `Tag and file ${filing.batch.length} files` : "Tag and file"}>
         {filing && (
           <FileIt
             file={filing}

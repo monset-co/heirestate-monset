@@ -289,10 +289,10 @@ export default function FilesTab({ leadId, lead, onChecked }) {
                             {Object.entries(FOLDERS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
                           </Select>
                         </label>
-                        <button type="button" onClick={() => download(f)} className="press rounded-md p-2 text-muted hover:bg-sunken hover:text-fg" aria-label={`Download ${f.file_name}`}>
+                        <button type="button" onClick={() => download(f)} className="press rounded-md p-2 pointer-coarse:p-3.5 text-muted hover:bg-sunken hover:text-fg" aria-label={`Download ${f.file_name}`}>
                           <Download className="size-4" />
                         </button>
-                        <button type="button" onClick={() => remove(f)} className="press rounded-md p-2 text-muted hover:bg-danger/10 hover:text-danger" aria-label={`Delete ${f.file_name}`}>
+                        <button type="button" onClick={() => remove(f)} className="press rounded-md p-2 pointer-coarse:p-3.5 text-muted hover:bg-danger/10 hover:text-danger" aria-label={`Delete ${f.file_name}`}>
                           <Trash2 className="size-4" />
                         </button>
                       </div>
@@ -315,7 +315,7 @@ export default function FilesTab({ leadId, lead, onChecked }) {
 // Above a checklist folder: where it stands, and the buttons to check it off.
 function CheckBar({ item, status, row, onCheck }) {
   const [Icon, label, tone] = STATUS[status];
-  const small = "press rounded-md px-2.5 py-1.5 text-xs font-semibold";
+  const small = "press rounded-md px-2.5 py-1.5 pointer-coarse:py-3 text-xs font-semibold";
   return (
     <div className={`${card} flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-sm`}>
       <Icon className={`size-5 ${tone}`} aria-hidden />

@@ -47,20 +47,35 @@ export default function WhatsApp() {
   }, []);
 
   const open = threads?.find((t) => String(t.id) === id);
+  const [find, setFind] = useState("");
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const words = find.trim().toLowerCase();
+  const digits = find.replace(/\D/g, "");
+  const listed = (threads ?? []).filter(
+    (t) => (!unreadOnly || t.unread > 0) && (!words || [t.lead?.name, t.name].some((n) => n?.toLowerCase().includes(words)) || (digits && t.wa_id.includes(digits.replace(/^0/, ""))))
+  );
   const update = (row) => setThreads((l) => l.map((t) => (t.id === row.id ? { ...t, ...row } : t)));
 
   return (
     <div className="grid h-[calc(100dvh-var(--tabbar-h)-env(safe-area-inset-top)-env(safe-area-inset-bottom)-11rem)] min-h-[26rem] gap-4 md:h-[calc(100dvh-5rem)] md:grid-cols-[20rem_1fr]">
       <section aria-label="Chats" className={`${card} flex min-h-0 flex-col overflow-hidden ${id ? "hidden md:flex" : ""}`}>
-        <h1 className="border-b border-line px-4 py-3 font-display text-2xl text-ink">WhatsApp</h1>
+        <h1 className="px-4 pt-3 font-display text-2xl text-ink">WhatsApp</h1>
+        <div className="flex gap-2 border-b border-line px-4 pt-2 pb-3">
+          <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name or number" aria-label="Find a chat" className={`${input} min-w-0 flex-1`} />
+          <button type="button" aria-pressed={unreadOnly} onClick={() => setUnreadOnly((u) => !u)} className={`press min-h-10 rounded-md border border-line px-3 text-xs font-medium ${unreadOnly ? "bg-navy text-cream" : "text-muted hover:text-fg"}`}>
+            Unread
+          </button>
+        </div>
         <ErrorNote error={error} />
         {!threads ? (
           <SkeletonRows n={5} />
         ) : !threads.length ? (
           <Empty>No chats yet. Messages to the business number appear here as they arrive.</Empty>
+        ) : !listed.length ? (
+          <Empty>No chat matches.</Empty>
         ) : (
           <ul className="min-h-0 flex-1 divide-y divide-line overflow-y-auto">
-            {threads.map((t) => (
+            {listed.map((t) => (
               <li key={t.id}>
                 <NavLink to={`/whatsapp/${t.id}`} className={({ isActive }) => `flex items-center gap-3 px-4 py-3 text-sm ${isActive ? "bg-sunken" : "hover:bg-sunken/50"}`}>
                   <div className="min-w-0 flex-1">
@@ -165,7 +180,7 @@ export function Chat({ thread, onChange, onNote }) {
 
       <div className="border-t border-line p-3">
         <ErrorNote error={error} />
-        <Copilot thread={thread} onDraft={(t) => setText(t)} canReply={open} onNote={onNote} />
+        <Copilot thread={thread} onDraft={(t) => setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${t}` : t))} canReply={open} onNote={onNote} />
         {open ? (
           <form onSubmit={send} className="mt-0 flex items-end gap-2">
             <label className="flex-1">

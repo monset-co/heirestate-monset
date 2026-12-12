@@ -2,10 +2,10 @@ import { ChevronLeft, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
-import { Badge, ErrorNote, ShareButton, Tabs, btnGhost } from "../ui";
+import { Badge, ErrorNote, ShareButton, Tabs, btn, btnGhost } from "../ui";
 import { TYPES, price } from "../../../src/listings/types.js";
 import { projects } from "../../../src/projects.js";
-import ListingForm from "./ListingForm";
+import ListingForm, { publish } from "./ListingForm";
 import PhotosTab from "./PhotosTab";
 import PropertyFiles from "./PropertyFiles";
 import Activity from "./Activity";
@@ -22,6 +22,7 @@ export default function ListingDetail() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const [l, setL] = useState(null);
+  const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState("");
   const tab = TABS.includes(params.get("tab")) ? params.get("tab") : "Details";
 
@@ -75,6 +76,27 @@ export default function ListingDetail() {
           <Badge value={l.status} />
           <Badge value={live ? "published" : "draft"}>{live ? "On the sites" : l.published ? "Published, hidden" : "Not published"}</Badge>
           <span className="ml-auto flex flex-wrap gap-2">
+            {!l.published && (
+              <button
+                type="button"
+                className={btn}
+                disabled={publishing}
+                onClick={async () => {
+                  setPublishing(true);
+                  try {
+                    saved(await publish(l));
+                    toast("Published. It's on the sites within a minute.");
+                  } catch (e) {
+                    // what's missing is on Details: it opens there, with the reason
+                    toast(e.message, { error: true });
+                    setParams({ tab: "Details" }, { replace: true });
+                  }
+                  setPublishing(false);
+                }}
+              >
+                {publishing ? "Publishing…" : "Publish"}
+              </button>
+            )}
             {live && (
               <a href={url} target="_blank" rel="noopener" className={btnGhost}>
                 View on the site <ExternalLink className="size-3.5" aria-hidden />
@@ -98,7 +120,7 @@ export default function ListingDetail() {
       </div>
 
       <div className="mt-6">
-        {tab === "Details" && <ListingForm listing={l} onSaved={saved} />}
+        {tab === "Details" && <ListingForm key={String(l.published)} listing={l} onSaved={saved} />}
         {tab === "Photos" && (
           <div className="grid gap-6">
             <ListingCard listing={l} onChange={setL} />
