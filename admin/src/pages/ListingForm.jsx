@@ -52,6 +52,8 @@ export default function ListingForm({ listing, onSaved }) {
   const t = TYPES[f.type];
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
   const dirty = JSON.stringify(f) !== JSON.stringify(toForm(listing));
+  // published from the header: the switch follows, and anything typed here stays
+  useEffect(() => setF((x) => ({ ...x, published: toForm(listing).published })), [listing.published]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useLeaveGuard(dirty, "Your changes to this listing aren't saved yet.");
 
@@ -115,10 +117,10 @@ export default function ListingForm({ listing, onSaved }) {
 
       <Section title="Price and unit">
         <Field label={f.type === "rental" ? "Monthly rent (₱)" : "Price (₱)"} hint="Leave empty for “Price on request”">
-          <input value={f.price_min} onChange={(e) => setF({ ...f, price_min: e.target.value.replace(/\D/g, "") })} inputMode="numeric" className={`${input} tabular-nums`} />
+          <input value={f.price_min} onChange={(e) => setF({ ...f, price_min: e.target.value.split(".")[0].replace(/\D/g, "") })} inputMode="numeric" className={`${input} tabular-nums`} />
         </Field>
         <Field label="Up to (₱)" hint="For a price range only">
-          <input value={f.price_max} onChange={(e) => setF({ ...f, price_max: e.target.value.replace(/\D/g, "") })} inputMode="numeric" className={`${input} tabular-nums`} />
+          <input value={f.price_max} onChange={(e) => setF({ ...f, price_max: e.target.value.split(".")[0].replace(/\D/g, "") })} inputMode="numeric" className={`${input} tabular-nums`} />
         </Field>
         <Field label="Unit type">
           <input value={f.unit_type} onChange={set("unit_type")} placeholder="Studio, 1 bedroom, 2 bedroom…" maxLength={80} className={input} />

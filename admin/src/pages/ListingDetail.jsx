@@ -120,7 +120,7 @@ export default function ListingDetail() {
       </div>
 
       <div className="mt-6">
-        {tab === "Details" && <ListingForm key={String(l.published)} listing={l} onSaved={saved} />}
+        {tab === "Details" && <ListingForm listing={l} onSaved={saved} />}
         {tab === "Photos" && (
           <div className="grid gap-6">
             <ListingCard listing={l} onChange={setL} />

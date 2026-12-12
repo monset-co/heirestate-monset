@@ -15,7 +15,7 @@ import { ErrorNote, Modal, btn, btnGhost, card, input } from "../ui";
 import { when } from "../crm";
 import MonsUsage from "../MonsUsage";
 import { Viewer, kindOf } from "./FilesTab";
-import { DesignView, downloadPng, isDesign } from "../Design";
+import { DesignView, isDesign } from "../Design";
 
 // what she can read, as the mons-uploads bucket and the Worker allow (admin/worker/mons.js FILE_TYPES)
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -36,8 +36,8 @@ async function openFile(f) {
   if (tab) tab.opener = null;
   try {
     const { signedUrl } = await run(supabase.storage.from(UPLOADS).createSignedUrl(f.path, 300));
-    if (tab) tab.location.href = signedUrl;
-    else location.assign(signedUrl);
+    if (!tab) throw new Error("Your browser blocked the new tab. Allow pop-ups for the admin, or download the file.");
+    tab.location.href = signedUrl;
   } catch (e) {
     tab?.close();
     throw e;
@@ -47,7 +47,6 @@ const isWord = (f) => /\.docx$/i.test(f.name);
 // what opens in the admin's own full-screen viewer (FilesTab's): the rest still opens in a tab
 const inApp = (f) => isWord(f) || isDesign(f) || ["pdf", "image", "csv"].includes(kindOf(f.name));
 async function download(f) {
-  if (isDesign(f)) return downloadPng(f); // a design downloads as the picture, not its HTML
   const { signedUrl } = await run(supabase.storage.from(UPLOADS).createSignedUrl(f.path, 300, { download: f.name }));
   location.assign(signedUrl); // served as an attachment, so the page stays put
 }

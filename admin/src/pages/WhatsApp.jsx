@@ -109,7 +109,7 @@ export function Chat({ thread, onChange, onNote }) {
   const open = canReply(thread);
 
   useEffect(() => {
-    run(supabase.from("wa_messages").select(MSG).eq("thread_id", thread.id).order("created_at", { ascending: false }).limit(500)).then((m) => setMsgs(m.toReversed()), (e) => setError(e.message));
+    run(supabase.from("wa_messages").select(MSG).eq("thread_id", thread.id).order("created_at", { ascending: false }).limit(500)).then((m) => setMsgs(m.reverse()), (e) => setError(e.message));
     const ch = supabase
       .channel(`wa-messages-${thread.id}-${crypto.randomUUID()}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "wa_messages", filter: `thread_id=eq.${thread.id}` }, ({ eventType, new: n, old }) =>
@@ -117,12 +117,12 @@ export function Chat({ thread, onChange, onNote }) {
         if (eventType === "DELETE") return setMsgs((l) => l?.filter((m) => m.id !== old.id));
         if (!n?.id) return;
         setMsgs((l) => l && merge(l, n).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))));
-        // they wrote while it's open: the reply window reopens here, and it's read, not unread
-        if (eventType === "INSERT" && n.direction === "in") {
-          onChange({ id: thread.id, last_inbound_at: n.created_at, unread: 0 });
-          run(supabase.from("wa_threads").update({ unread: 0 }).eq("id", thread.id)).catch(() => {});
-        }
+        // they wrote while it's open: the reply window reopens here at once
+        if (eventType === "INSERT" && n.direction === "in") onChange({ id: thread.id, last_inbound_at: n.created_at });
       })
+      // the thread's own row (unread, the reply window) as the Worker updates it, after the message:
+      // a raised unread count is cleared by the effect below while the chat is open
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "wa_threads", filter: `id=eq.${thread.id}` }, ({ new: t }) => t?.id && onChange({ id: t.id, unread: t.unread, last_inbound_at: t.last_inbound_at }))
       .subscribe();
     return () => supabase.removeChannel(ch);
   }, [thread.id]);
@@ -409,8 +409,8 @@ function LeadLink({ thread, onChange }) {
         throw err;
       }
       onChange({ id: thread.id, lead_id: lead.id, lead: { id: lead.id, name: lead.name } }); // linked: a retry can't make two
-      await run(supabase.from("reminders").insert({ lead_id: lead.id, agent_id: lead.agent_id ?? me?.id, due_at: new Date(Date.now() + 36e5).toISOString(), body: "Call them back: they wrote on WhatsApp" })).catch(() => toast("Lead made, but the call-back reminder didn't save"));
-      toast("Lead made, with a reminder to call them within the hour", { action: { label: "Open", run: () => navigate(`/leads/${lead.id}`) } });
+      const reminded = await run(supabase.from("reminders").insert({ lead_id: lead.id, agent_id: lead.agent_id ?? me?.id, due_at: new Date(Date.now() + 36e5).toISOString(), body: "Call them back: they wrote on WhatsApp" })).then(() => true, () => false);
+      toast(reminded ? "Lead made, with a reminder to call them within the hour" : "Lead made, but the call-back reminder didn't save. Set one on the lead.", { action: { label: "Open", run: () => navigate(`/leads/${lead.id}`) } });
     } catch (err) {
       setError(err.message);
     }

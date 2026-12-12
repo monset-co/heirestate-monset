@@ -6,7 +6,8 @@ const ASSETS = __ASSETS__;
 const CACHE = `heir-admin-${VERSION}`;
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
+  // an install that fails leaves no empty cache behind to be kept in place of the real last one
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch((err) => caches.delete(CACHE).then(() => Promise.reject(err))));
   self.skipWaiting();
 });
 
@@ -52,7 +53,8 @@ self.addEventListener("fetch", (e) => {
   // pages: network first, so a deploy shows at once; the kept shell when offline, or when the network
   // hasn't answered in 3 s (a weak signal shouldn't hold the app on its splash)
   if (req.mode === "navigate") {
-    const shell = () => caches.match("/index.html");
+    // this version's shell, never the kept last one's (caches.match alone looks in the oldest first)
+    const shell = () => caches.open(CACHE).then((c) => c.match("/index.html")).catch(() => undefined);
     e.respondWith(
       new Promise((done) => {
         const slow = setTimeout(() => shell().then((hit) => hit && done(hit)), 3000);
@@ -64,9 +66,13 @@ self.addEventListener("fetch", (e) => {
     );
     return;
   }
-  // hashed files never change: kept copy first; one not kept at install is kept on first use
+  // hashed files never change: kept copy first, this version's before the last one's (that one only
+  // serves a tab still open on it); one not kept at install is kept on first use
   e.respondWith(
-    caches.match(req).then(
+    caches
+      .match(req, { cacheName: CACHE })
+      .then((hit) => hit ?? caches.match(req))
+      .then(
       (hit) =>
         hit ??
         fetch(req).then((res) => {

@@ -601,7 +601,7 @@ export function actions(env, token, me, team) {
       const [r] = await u.get(`inventory?id=eq.${Number(inventory_id) || 0}`);
       if (!r) throw fail(`There's no property #${inventory_id}`);
       const d = draftListing(r);
-      const [made] = await u.get(`listings?select=id,title&slug=eq.${q(d.slug)}`);
+      const [made] = await u.get(`listings?select=id,title&or=(inventory_id.eq.${r.id},slug.eq.${q(d.slug)})`);
       if (made) throw fail(`It's already on the websites as “${made.title}” (/listings/${made.id})`);
       const [l] = await u.insert("listings", d).catch((e) => Promise.reject(dbSaid(e)));
       let added = 0;
@@ -648,14 +648,14 @@ export function booking(was, args) {
 }
 
 // an inventory property's public facts as a draft listing (Inventory.jsx ToListing does the same);
-// its address ends in the inventory id, which is how the two are matched
+// it carries the property's id (listings.inventory_id), which is how the two are matched
 export function draftListing(r) {
   const title = [r.type, r.building ? `at ${r.building}` : r.location?.split(",")[0]].filter(Boolean).join(" ").slice(0, 140) || `Property ${r.id}`;
   const slug = `${slugify(title).slice(0, 70)}-${r.id}`.replace(/^-+/, "");
   const rent = (r.status ?? []).some((s) => s === "For Rent" || s === "Rented");
   const type = rent ? "rental" : /\blots?\b/i.test(r.type ?? "") && !/house/i.test(r.type ?? "") ? "lot" : "resale";
   const description = r.summary?.trim() || [r.specs && `Specs: ${r.specs}`, r.inclusions && `Inclusions: ${r.inclusions}`, r.payment_terms && `Payment terms: ${r.payment_terms}`, r.furnishing && `Furnishing: ${r.furnishing}`].filter(Boolean).join("\n\n");
-  return { title, slug, type, location: r.location?.slice(0, 200) || null, price_min: r.price ?? null, unit_type: r.type?.slice(0, 80) || null, description: description.slice(0, 8000) || null, status: "available", published: false };
+  return { inventory_id: r.id, title, slug, type, location: r.location?.slice(0, 200) || null, price_min: r.price ?? null, unit_type: r.type?.slice(0, 80) || null, description: description.slice(0, 8000) || null, status: "available", published: false };
 }
 
 // photos (from the chat, the Library or another listing) onto a listing's Photos tab, after any it
@@ -967,12 +967,12 @@ const manilaDate = (d = new Date()) => d.toLocaleDateString("en-CA", { timeZone:
 const SITE = "heirestates.com";
 export const siteOf = (project, slug) => `https://${project ? `${project}.` : ""}${SITE}/listings/${slug}`;
 // the public pages of inventory properties that are on the websites: a listing made from the
-// Inventory ends its slug in -<inventory id> (Inventory.jsx ToListing)
+// a property's published listing, by its link (listings.inventory_id)
 async function websites(u, ids) {
   const list = [...new Set(ids)].filter(Number.isSafeInteger);
   if (!list.length) return new Map();
-  const rows = await u.get(`listings?select=slug,project&published=eq.true&status=neq.hidden&or=(${list.map((id) => `slug.like.*-${id}`).join(",")})`);
-  return new Map(rows.map((l) => [Number(l.slug.match(/-(\d+)$/)?.[1]), siteOf(l.project, l.slug)]).filter(([id]) => list.includes(id)));
+  const rows = await u.get(`listings?select=slug,project,inventory_id&published=eq.true&status=neq.hidden&inventory_id=in.(${list.join(",")})`);
+  return new Map(rows.map((l) => [l.inventory_id, siteOf(l.project, l.slug)]));
 }
 
 // a web search through Gemini's own Google Search, in a call of its own (it doesn't mix with her
@@ -1642,8 +1642,8 @@ export async function chat(req, env, me, token) {
   run.research_web = ({ question }) => research(env, question, usage);
   // a property's photos: its website listing's, and the team's own in the Library (photos shelf)
   run.property_photos = async ({ inventory_id, listing_id }) => {
-    // a listing made from the Inventory ends its slug with -<inventory id> (Inventory.jsx ToListing)
-    const by = Number.isInteger(listing_id) ? `id=eq.${listing_id}` : Number.isInteger(inventory_id) ? `slug=like.*-${inventory_id}` : null;
+    // a listing made from the Inventory carries its id (listings.inventory_id)
+    const by = Number.isInteger(listing_id) ? `id=eq.${listing_id}` : Number.isInteger(inventory_id) ? `inventory_id=eq.${inventory_id}` : null;
     if (!by) return { error: "Which property? Give its inventory_id or listing_id" };
     const [[l], own] = await Promise.all([
       u.get(`listings?select=id,title,published,listing_photos(storage_key,alt,sort)&${by}&limit=1`),

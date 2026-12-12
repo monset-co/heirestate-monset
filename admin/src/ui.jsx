@@ -123,7 +123,7 @@ export function Modal({ open, onClose, title, children, guard = true }) {
       // form (Edit, Open, Share) aren't
       onClickCapture={(e) => {
         const t = e.target.closest?.("button, [role=option], [role=radio], [role=menuitem], label");
-        if (t && (t.closest("form") || t.matches("[role=option]")) && !t.matches("[type=submit]") && !(t.tagName === "BUTTON" && !t.getAttribute("type"))) dirty.current = true;
+        if (t && t.closest("dialog") === e.currentTarget && (t.closest("form") || t.matches("[role=option]")) && !t.matches("[type=submit]") && !(t.tagName === "BUTTON" && !t.getAttribute("type"))) dirty.current = true;
       }}
       onCancel={(e) => {
         if (e.target !== e.currentTarget || !guard || !dirty.current) return;
@@ -600,7 +600,10 @@ export const resign = (bucket, path, done) => (e) => {
 // Delete with Undo instead of "Are you sure?": gone from the list at once, really deleted when the
 // toast goes (6 s), or at once if the page is closed first. A delete that fails puts it back.
 const pending = new Set();
-addEventListener("pagehide", () => pending.forEach((go) => go()));
+// sent while the page can still send: an iPhone app put away may be closed without a pagehide
+const flush = () => pending.forEach((go) => go());
+addEventListener("pagehide", flush);
+document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flush());
 export function deleteWithUndo(text, { hide, restore, commit }) {
   let state = "waiting";
   const go = () => {

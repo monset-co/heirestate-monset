@@ -788,8 +788,8 @@ function BookingForm({ value: b, onChange, onDone, disabled, seen }) {
     try {
       await api(b.id ? "google/update" : "google/book", b);
       const invited = b.guests.length ? " Google emails the guests." : "";
-      // a viewing booked for a new or contacted lead moves them on to Viewing
-      const moved = !b.id && b.lead_id ? await run(supabase.from("leads").update({ stage: "viewing" }).eq("id", b.lead_id).in("stage", ["new", "contacted"]).select("id")).catch(() => []) : [];
+      // a viewing (or tripping) booked for a new or contacted lead moves them on to Viewing; a call doesn't
+      const moved = !b.id && b.lead_id && /^(Viewing|Tripping):/.test(b.title) ? await run(supabase.from("leads").update({ stage: "viewing" }).eq("id", b.lead_id).in("stage", ["new", "contacted"]).select("id")).catch(() => []) : [];
       toast(b.id ? `Saved.${invited}` : `Booked.${invited}${moved.length ? ` ${b.lead_name || "The lead"} moved to Viewing.` : ""}`, b.lead_id && !b.id ? { action: { label: "Open lead", run: () => navigate(`/leads/${b.lead_id}`) } } : undefined);
       onDone();
     } catch (err) {

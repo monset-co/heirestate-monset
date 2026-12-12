@@ -308,7 +308,7 @@ export default function Inventory() {
         </p>
       )}
 
-      <Modal open={!!open} onClose={() => setOpen(null)} title={open?.id ? open.type || "Property" : "Add property"}>
+      <Modal open={!!open} onClose={() => setOpen(null)} guard={editing} title={open?.id ? open.type || "Property" : "Add property"}>
         {open &&
           (editing ? (
             <PropertyForm row={open} onSaved={saved} onCancel={open.id ? () => setEditing(false) : null} buildings={buildings} owners={[...new Set((list ?? []).map((r) => r.source).filter(Boolean))].sort((a, b) => a.localeCompare(b))} />
@@ -751,12 +751,13 @@ function PropertyForm({ row, onSaved, onCancel, buildings = [], owners = [] }) {
     if (!(await ask({ title: "Delete this property?", body: "It's removed from the inventory for good, with its team photos. Its documents stay in the Library.", yes: "Delete", danger: true }))) return;
     try {
       // its photos have no page of their own once it's gone: they go with it
+      // (the property first: if that fails, the photos are still there)
       const photos = await run(supabase.from("library_files").select("id, file_path").eq("inventory_id", row.id).eq("shelf", "photos"));
+      await run(supabase.from("inventory").delete().eq("id", row.id));
       if (photos.length) {
         await run(supabase.from("library_files").delete().in("id", photos.map((p) => p.id)));
         await supabase.storage.from(BUCKET).remove(photos.map((p) => p.file_path));
       }
-      await run(supabase.from("inventory").delete().eq("id", row.id));
       onSaved(row, true);
       toast("Deleted");
     } catch (err) {

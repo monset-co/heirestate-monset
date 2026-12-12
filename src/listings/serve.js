@@ -31,7 +31,7 @@ function supabase(env) {
     listing: (slug) => rpc("public_listing", { p_slug: slug }),
     // the bucket is private; its policy lets the public read a photo only while its listing is public
     async photo(key) {
-      if (!/^\d+\/[0-9a-f-]{36}\.(webp|jpg)$/.test(key)) return null; // a photo, or an approved card (.webp or .jpg)
+      if (!/^\d+\/[0-9a-f-]{36}\.(webp|jpe?g|png)$/.test(key)) return null; // a photo (.webp, .jpg, or a .png Mons filed), or an approved card
       const r = await fetch(`${env.SUPABASE_URL}/storage/v1/object/authenticated/listing-photos/${key}`, { headers });
       return r.ok ? { body: r.body, type: r.headers.get("Content-Type") ?? "image/webp" } : null;
     },

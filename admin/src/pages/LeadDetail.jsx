@@ -46,7 +46,11 @@ export default function LeadDetail() {
   }, [id]);
 
   const me = useMe();
-  const refreshOverview = () => run(supabase.from("lead_overview").select("*").eq("id", lead.id).maybeSingle()).then(setOverview, () => {});
+  const [reminding, setReminding] = useState(false);
+  const refreshOverview = () => {
+    const lid = lead.id;
+    run(supabase.from("lead_overview").select("*").eq("id", lid).maybeSingle()).then((o) => setOverview((x) => (o?.id === lid && (!x || x.id === lid) ? o : x)), () => {});
+  };
 
   // the Data Privacy Act: a person may ask for their details to be deleted
   async function remove() {
@@ -102,12 +106,17 @@ export default function LeadDetail() {
         lead={lead}
         o={overview}
         onTab={(t) => setParams({ tab: t }, { replace: true })}
-        onRemind={(due) =>
-          remind(lead, me, due, "").then(
-            () => (refreshOverview(), toast(`Reminder set for ${when(due.toISOString())}`)),
-            (e) => setError(e.message)
-          )
-        }
+        onRemind={(due) => {
+          if (reminding) return;
+          setReminding(true);
+          remind(lead, me, due, "")
+            .then(
+              () => (refreshOverview(), toast(`Reminder set for ${when(due.toISOString())}`)),
+              (e) => setError(e.message)
+            )
+            .finally(() => setReminding(false));
+        }}
+        busy={reminding}
       />
       <div className="mt-3">
         <ErrorNote error={error} />
@@ -122,7 +131,7 @@ export default function LeadDetail() {
         {tab === "Overview" && (
           <Overview
             lead={lead}
-            onSaved={(l) => setLead((x) => ({ ...x, ...l }))}
+            onSaved={(l) => setLead((x) => (x?.id === l.id ? { ...x, ...l } : x))}
             onEdit={() => setEditing(true)}
             onNote={(n) => (setNotes((ns) => [n, ...(ns ?? [])]), refreshOverview())}
           />
@@ -173,7 +182,7 @@ function Temperature({ lead, onSaved }) {
 }
 
 // the line every CRM puts under a name: when we last spoke, what happens next, and the papers clock
-function FollowUp({ lead, o, onTab, onRemind }) {
+function FollowUp({ lead, o, onTab, onRemind, busy }) {
   if (!o) return null;
   const open = OPEN.includes(lead.stage);
   const days = lead.stage === "reserved" && papersDue(lead.reserved_at);
@@ -193,7 +202,7 @@ function FollowUp({ lead, o, onTab, onRemind }) {
           <span className="inline-flex flex-wrap items-center gap-1.5">
             <span className="text-accent-ink">No next step. Remind:</span>
             {SOON.slice(1).map(([label, due]) => (
-              <button key={label} type="button" onClick={() => onRemind(due())} className="press min-h-8 rounded-full border border-line px-2.5 text-xs font-medium hover:bg-sunken">
+              <button key={label} type="button" disabled={busy} onClick={() => onRemind(due())} className="press min-h-8 rounded-full border border-line px-2.5 text-xs font-medium hover:bg-sunken">
                 {label}
               </button>
             ))}
@@ -249,7 +258,7 @@ function Overview({ lead, onSaved, onEdit, onNote }) {
   const update = (patch) => run(supabase.from("leads").update(patch).eq("id", lead.id).select().single());
 
   async function change(patch, said) {
-    const before = { stage: lead.stage, lost_reason: lead.lost_reason ?? null, agent_id: lead.agent_id };
+    const before = Object.fromEntries(Object.keys(patch).map((k) => [k, lead[k] ?? null])); // only what this change touched
     setBusy(true);
     setError("");
     try {
@@ -375,7 +384,12 @@ function Overview({ lead, onSaved, onEdit, onNote }) {
                 <button className={btn} disabled={busy}>Mark lost</button>
               </div>
             ) : (
-              <p className="text-sm text-charcoal">{lead.lost_reason}</p>
+              <p className="flex items-center justify-between gap-2 text-sm text-charcoal">
+                {lead.lost_reason}
+                <button type="button" className="press min-h-9 rounded-md px-2 text-xs font-medium text-accent-ink hover:bg-sunken" onClick={() => (setReason(lead.lost_reason ?? ""), setLosing(true))}>
+                  Change
+                </button>
+              </p>
             )}
           </Field>
         )}

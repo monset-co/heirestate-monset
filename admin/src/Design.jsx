@@ -51,7 +51,12 @@ async function fonts() {
       rules.map(async (r) => {
         const url = r.style.getPropertyValue("src").match(/url\("?([^")]+\.woff2)"?\)/)?.[1];
         if (!url) return "";
-        const data = await dataUrl(await (await got(new URL(url, r.parentStyleSheet.href ?? location.href))).blob());
+        // one face that won't load (a tab left open across a deploy) is skipped, not the design
+        const data = await got(new URL(url, r.parentStyleSheet.href ?? location.href))
+          .then((x) => x.blob())
+          .then(dataUrl)
+          .catch(() => null);
+        if (!data) return "";
         const family = r.style.fontFamily.replace(/["']/g, "").replace(/ Variable$/, "");
         const range = r.style.getPropertyValue("unicode-range");
         return `@font-face{font-family:"${family}";font-style:${r.style.fontStyle || "normal"};font-weight:${r.style.fontWeight || "400"};src:url(${data}) format("woff2");${range ? `unicode-range:${range};` : ""}}`;
@@ -125,8 +130,8 @@ export async function raster({ url, w, h, scale }, type) {
   ctx.drawImage(img, 0, 0, c.width, c.height);
   try {
     return await blobOf(c, type);
-  } catch {
-    tainted = true;
+  } catch (e) {
+    if (e.name === "SecurityError") tainted = true; // Safari: the SVG's pixels are off limits, every time
     throw new Error("This browser won't export the design. Try Chrome or Edge.");
   }
 }
@@ -608,10 +613,14 @@ export function DesignView({ file, onClose }) {
   // a single design on a phone: its PNG made while it's being looked at, so Download opens the share
   // sheet on the first tap (a deck isn't: all its slides at once is too much for an iPhone)
   const [png, setPng] = useState(null);
+  const [preparing, setPreparing] = useState(false); // the PNG being made: one picture at a time on a phone
   useEffect(() => {
     if (!d || d.slides || !matchMedia("(pointer: coarse)").matches) return;
     let alive = true;
-    pictureOf(d, "image/png").then((blob) => alive && setPng({ blob, name: `${base(file)}.png` }), () => {});
+    setPreparing(true);
+    pictureOf(d, "image/png")
+      .then((blob) => alive && setPng({ blob, name: `${base(file)}.png` }), () => {})
+      .finally(() => alive && setPreparing(false));
     return () => {
       alive = false;
     };
@@ -685,10 +694,10 @@ export function DesignView({ file, onClose }) {
             </>
           ) : (
             <>
-              <button type="button" className={btn} disabled={!d || !!busy} onClick={png ? () => save(png.blob, png.name).catch((e) => setError(e.message)) : go("png", async (f, x) => ({ blob: await pictureOf(x, "image/png"), name: `${base(f)}.png` }))}>
+              <button type="button" className={btn} disabled={!d || !!busy || preparing} onClick={png ? () => save(png.blob, png.name).catch((e) => setError(e.message)) : go("png", async (f, x) => ({ blob: await pictureOf(x, "image/png"), name: `${base(f)}.png` }))}>
                 <Download className="size-4" aria-hidden /> {busy === "png" ? "Saving…" : "Download PNG"}
               </button>
-              <button type="button" className={btnGhost} disabled={!d || !!busy} onClick={go("pdf", downloadPdf)}>
+              <button type="button" className={btnGhost} disabled={!d || !!busy || preparing} onClick={go("pdf", downloadPdf)}>
                 <Download className="size-4" aria-hidden /> {busy === "pdf" ? "Saving…" : "Download PDF"}
               </button>
             </>

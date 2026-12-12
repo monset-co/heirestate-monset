@@ -54,7 +54,17 @@ export default function Listings() {
     put(status);
     try {
       await save(status);
-      toast(`${l.title}: ${STATUSES[status]}`, { action: { label: "Undo", run: () => save(l.status).then(() => put(l.status), (e) => toast(e.message, { error: true })) } });
+      toast(`${l.title}: ${STATUSES[status]}`, {
+        action: {
+          label: "Undo",
+          // only if it's still what this change made it: a later change stays
+          run: () =>
+            run(supabase.from("listings").update({ status: l.status }).eq("id", l.id).eq("status", status)).then(
+              () => setList((ls) => ls.map((x) => (x.id === l.id && x.status === status ? { ...x, status: l.status } : x))),
+              (e) => toast(e.message, { error: true })
+            ),
+        },
+      });
     } catch (e) {
       put(l.status);
       toast(e.message, { error: true });

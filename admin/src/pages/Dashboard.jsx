@@ -38,7 +38,8 @@ export default function Dashboard() {
 
   // follow-ups: your own (yours, or on your leads) unless Team is picked; kept on this device
   const [scope, setScope] = useStored("dashboard-scope", "mine");
-  const reminders = data && (scope === "team" ? data.reminders : data.reminders.filter((r) => r.agent_id === me.id || r.lead?.agent_id === me.id));
+  const [ticked, setTicked] = useState(() => new Set()); // follow-ups ticked done here
+  const reminders = data && (scope === "team" ? data.reminders : data.reminders.filter((r) => r.agent_id === me.id || r.lead?.agent_id === me.id)).filter((r) => !ticked.has(r.id));
   const week = Date.now() - 7 * 864e5;
   const year = String(new Date().getFullYear());
   const stats = data && [
@@ -76,7 +77,7 @@ export default function Dashboard() {
       {/* Phones: agents work from here, so notes, today and a new lead come first */}
       <div className="mt-4 grid grid-cols-1 gap-6 md:hidden">
         <QuickNote />
-        <Today reminders={reminders} />
+        <Today reminders={reminders} setTicked={setTicked} />
         <QuickLead />
       </div>
 
@@ -107,7 +108,7 @@ export default function Dashboard() {
         <div className="stagger grid grid-cols-1 content-start gap-8">
           {/* phones see Today above */}
           <div className="hidden md:block">
-            <Today reminders={reminders} />
+            <Today reminders={reminders} setTicked={setTicked} />
           </div>
           <NeedsYou leads={data?.leads} />
         </div>
@@ -219,10 +220,8 @@ function QuickNote() {
 }
 
 // Today: the Google Calendar bookings, then the follow-ups due
-function Today({ reminders: due }) {
-  // ticked off here, without opening the lead
-  const [ticked, setTicked] = useState(() => new Set());
-  const reminders = due?.filter((r) => !ticked.has(r.id)); // undefined while the Dashboard loads
+// reminders: undefined while the Dashboard loads; ticked off here, without opening the lead
+function Today({ reminders, setTicked }) {
   const mark = (r, on) => setTicked((s) => (on ? new Set(s).add(r.id) : new Set([...s].filter((x) => x !== r.id))));
   async function done(r) {
     mark(r, true);

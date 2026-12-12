@@ -112,7 +112,8 @@ export const FURNISHING = ["Fully furnished", "Furnished", "Semi-furnished", "Fi
 
 // Which of a lead's wishes a property meets: { status, kind, size, area, furnishing, budget, when },
 // each true, false, or null when the client didn't say. `ok` is whether it's worth showing at all.
-export function fit(lead, p, today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date())) {
+const MANILA_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" });
+export function fit(lead, p, today = MANILA_DAY.format(new Date())) {
   const statuses = (lead.looking_to ?? []).flatMap((w) => LOOKING_TO[w] ?? []);
   const kinds = (lead.property_types ?? []).filter((t) => KINDS[t]);
   const sizes = (lead.property_types ?? []).filter((t) => SIZES[t]);
