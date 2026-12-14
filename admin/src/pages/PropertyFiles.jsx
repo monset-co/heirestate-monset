@@ -2,14 +2,16 @@
 // tagged) and, for an Inventory property, its own photos. Shown on the property's card in the
 // Inventory and on a listing's Documents tab. Everything here is also on the Library pages, filed
 // under the property, and Mons can find, file and add to it.
-import { Check, Download, ImagePlus, Tag, Trash2, Upload } from "lucide-react";
+import { Check, Download, ImagePlus, Share2, Tag, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { supabase, run } from "../supabase";
 import { toast } from "../motion";
-import { ErrorNote, Modal, ask, btn, btnDanger, btnGhost, resign, deleteWithUndo, putBack } from "../ui";
+import { DropZone, ErrorNote, Modal, ask, btn, btnDanger, btnGhost, resign, deleteWithUndo, putBack } from "../ui";
 import { BUCKET, FileIt, WITH_PROPERTY, addToLibrary, signed } from "./Library";
 import { ICON, Viewer, kindOf, size } from "./FilesTab";
 import { shrink } from "./PhotosTab";
+
+const DOC_TYPES = [".pdf", ".docx", ".xlsx", ".xls", ".csv", ".pptx", ".jpg", ".jpeg", ".png", ".webp"];
 
 export default function PropertyFiles({ inventoryId, listingId }) {
   const link = inventoryId ? { inventory_id: inventoryId } : { listing_id: listingId };
@@ -97,6 +99,48 @@ export default function PropertyFiles({ inventoryId, listingId }) {
     });
   }
 
+  // photos sent together (apart from the card's own Share, which sends its details): the phone's
+  // share sheet with the files, or a zip to download where a browser can't share files (most PCs)
+  async function sharePhotos(list) {
+    setBusy("Getting the photos ready…");
+    setError("");
+    try {
+      const signedUrls = await run(supabase.storage.from(BUCKET).createSignedUrls(list.map((p) => p.file_path), 600));
+      const files = await Promise.all(
+        list.map(async (p, i) => {
+          const r = await fetch(signedUrls[i].signedUrl);
+          if (!r.ok) throw new Error(`${p.file_name} couldn't be fetched`);
+          const b = await r.blob();
+          return new File([b], p.file_name, { type: b.type });
+        })
+      );
+      // ponytail: fetched before sharing, so a slow connection can outlast the tap's permission
+      // (Safari); then it falls back to the zip, which always works
+      if (navigator.canShare?.({ files })) {
+        try {
+          await navigator.share({ files });
+          setPicked(null);
+          return;
+        } catch (e) {
+          if (e.name === "AbortError") return; // closed the share sheet
+        }
+      }
+      const { zipSync } = await import("fflate");
+      const seen = {};
+      const entries = await Promise.all(files.map(async (f) => [f.name, new Uint8Array(await f.arrayBuffer())]));
+      const zip = zipSync(Object.fromEntries(entries.map(([n, d]) => [(seen[n] = (seen[n] ?? 0) + 1) > 1 ? n.replace(/(\.[^.]+)?$/, ` (${seen[n]})$1`) : n, [d, { level: 0 }]])));
+      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([zip], { type: "application/zip" })), download: `photos-${files.length}.zip` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      toast(`${files.length} photos zipped to send`);
+      setPicked(null);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
   const small = "press grid size-8 pointer-coarse:size-11 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg";
   return (
     <div className="grid gap-4 text-sm">
@@ -130,7 +174,8 @@ export default function PropertyFiles({ inventoryId, listingId }) {
             })}
           </ul>
         )}
-        <input ref={docPick} type="file" multiple hidden accept=".pdf,.docx,.xlsx,.xls,.csv,.pptx,.jpg,.jpeg,.png,.webp" onChange={(e) => (add(e.target.files, false), (e.target.value = ""))} />
+        <DropZone accept={DOC_TYPES} onFiles={(fs) => add(fs, false)} disabled={!!busy} label={busy || "Drop documents here, or click to pick"} />
+        <input ref={docPick} type="file" multiple hidden accept={DOC_TYPES.join(",")} onChange={(e) => (add(e.target.files, false), (e.target.value = ""))} />
       </section>
 
       {inventoryId && (
@@ -144,12 +189,20 @@ export default function PropertyFiles({ inventoryId, listingId }) {
                   <button type="button" className={`${btnGhost} px-3 py-1.5 text-xs`} onClick={() => setPicked(null)}>
                     Cancel
                   </button>
+                  <button type="button" className={`${btnGhost} px-3 py-1.5 text-xs`} disabled={!picked.size || !!busy} onClick={() => sharePhotos(photos.filter((p) => picked.has(p.id)))}>
+                    <Share2 className="size-3.5" aria-hidden /> Share {picked.size || ""}
+                  </button>
                   <button type="button" className={`${btnDanger} px-3 py-1.5 text-xs`} disabled={!picked.size} onClick={removePicked}>
                     <Trash2 className="size-3.5" aria-hidden /> Delete {picked.size || ""}
                   </button>
                 </>
               ) : (
                 <>
+                  {photos.length > 0 && (
+                    <button type="button" className={`${btnGhost} px-3 py-1.5 text-xs`} onClick={() => sharePhotos(photos)} disabled={!!busy} title="Send the photos: tap Select to pick some">
+                      <Share2 className="size-3.5" aria-hidden /> {busy.startsWith("Getting") ? "Getting ready…" : `Share all ${photos.length}`}
+                    </button>
+                  )}
                   {photos.length > 1 && (
                     <button type="button" className={`${btnGhost} px-3 py-1.5 text-xs`} onClick={() => setPicked(new Set())}>
                       Select
@@ -184,6 +237,7 @@ export default function PropertyFiles({ inventoryId, listingId }) {
               ))}
             </ul>
           )}
+          {!picked && <DropZone accept="image/*" onFiles={(fs) => add(fs, true)} disabled={!!busy} label={busy || "Drop photos here, or click to pick"} />}
           <input ref={photoPick} type="file" multiple hidden accept="image/*" onChange={(e) => (add(e.target.files, true), (e.target.value = ""))} />
           {added && !busy && photos.length > 0 && (
             <button

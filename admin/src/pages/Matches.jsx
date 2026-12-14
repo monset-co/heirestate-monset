@@ -55,7 +55,7 @@ export default function Matches({ lead, onSaved }) {
     }
   }
   const statuses = (lead.looking_to?.length ? lead.looking_to.flatMap((w) => LOOKING_TO[w] ?? []) : START[lead.category]) ?? [];
-  const key = JSON.stringify([statuses, lead.property_types, lead.areas, lead.buildings, lead.furnishings, lead.budget_max, lead.needed_by, lead.near, lead.near_km]);
+  const key = JSON.stringify([statuses, lead.property_types, lead.areas, lead.buildings, lead.furnishings, lead.budget_min, lead.budget_max, lead.needed_by, lead.near, lead.near_km]);
 
   useEffect(() => {
     // only selling or leasing out: they bring a property, so there's nothing to match

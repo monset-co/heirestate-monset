@@ -1,6 +1,6 @@
 // The admin's building blocks, after the Monset dashboard (dashboard-monset/src/components/ui.tsx)
 // in the house's own hand: Bodoni titles, Marcellus labels, navy and gold.
-import { Check, ChevronDown, Copy, Mail, MessageCircle, Share2, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Mail, MessageCircle, Share2, Upload, X } from "lucide-react";
 import { m as motion } from "motion/react";
 import { Children, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -640,3 +640,44 @@ export function deleteWithUndo(text, { hide, restore, commit }) {
 }
 // a deleted row back in its place: newest first, as the lists show them
 export const putBack = (f) => (fs) => [f, ...(fs ?? []).filter((x) => x.id !== f.id)].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+
+/** A bin to drop files on from a computer (or click to pick them). Only where there's a mouse: on a
+ * phone the Add button above it does the job. accept: "image/*" or extensions like [".pdf", ".docx"];
+ * files of other kinds are left out, and the toast says which. */
+export function DropZone({ onFiles, accept, label = "Drop files here, or click to pick", disabled = false, className = "" }) {
+  const [over, setOver] = useState(false);
+  const pick = useRef(null);
+  const ok = (f) => (accept === "image/*" ? f.type.startsWith("image/") : accept.includes(`.${f.name.split(".").pop().toLowerCase()}`));
+  function take(list) {
+    const all = [...list];
+    const good = all.filter(ok);
+    if (good.length < all.length) toast(`${all.length - good.length} left out: not a kind that goes here`, { error: true });
+    if (good.length) onFiles(good);
+  }
+  return (
+    <div
+      role="button"
+      tabIndex={disabled ? -1 : 0}
+      aria-disabled={disabled}
+      onClick={() => !disabled && pick.current.click()}
+      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && !disabled && (e.preventDefault(), pick.current.click())}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.stopPropagation(); // not the page's own drop target too
+        if (!disabled) setOver(true);
+      }}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setOver(false);
+        if (!disabled && e.dataTransfer.files.length) take(e.dataTransfer.files);
+      }}
+      className={`hidden cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed px-4 py-5 text-center text-xs transition-colors pointer-fine:flex ${over ? "border-gold bg-gold/10 text-fg" : "border-line text-muted hover:border-muted/50 hover:text-fg"} ${disabled ? "pointer-events-none opacity-50" : ""} ${className}`}
+    >
+      <Upload className="size-5" aria-hidden />
+      {label}
+      <input ref={pick} type="file" multiple hidden accept={accept === "image/*" ? accept : accept.join(",")} onChange={(e) => (take(e.target.files), (e.target.value = ""))} />
+    </div>
+  );
+}

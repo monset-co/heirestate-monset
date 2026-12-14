@@ -34,6 +34,12 @@ test("on a lead, the top of the budget first and the lowest last", () => {
   assert.deepEqual(byBudget(matches(lead, [low, over, none, top, mid])).map((x) => x.p), [top, mid, low, over, none]);
 });
 
+test("a budget range: from the least to the most they'd spend", () => {
+  const lead = { looking_to: ["Rent"], budget_min: 20000, budget_max: 40000 };
+  assert.deepEqual([10000, 20000, 30000, 40000, 50000, null].map((price) => fit(lead, p({ price })).budget), [false, true, true, true, false, false]);
+  assert.equal(fit({ looking_to: ["Rent"], budget_min: 20000 }, p({ price: 90000 })).budget, true, "only a floor: no ceiling");
+});
+
 test("lots aren't houses and lots", () => {
   const lead = { property_types: ["Lot"] };
   assert.equal(fit(lead, p({ type: "Lot" })).kind, true);

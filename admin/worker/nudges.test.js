@@ -45,3 +45,16 @@ test("a new property that fits a lead's wishes is suggested to its agent", () =>
   const out = nudges({ leads, overview: [{ id: 7, last_contact_at: ago(1) }], reminders: [], fresh }, now);
   assert.deepEqual(out.map((n) => n.key), ["match:7:30"]);
 });
+
+test("reserved: only the papers clock; closed and lost: nothing", () => {
+  const leads = [
+    { ...base, id: 1, name: "Reserved, hot and quiet", stage: "reserved", temperature: "hot", reserved_at: ago(25), looking_to: ["Rent"] },
+  ];
+  const overview = [{ id: 1, last_contact_at: ago(9), next_step_at: null, papers_verified: 0 }];
+  const fresh = [{ id: 7, status: ["For Rent"], type: "2BR", location: "Lahug", price: 20000, available: true }];
+  const reminders = [
+    { id: 8, body: "Collect PDCs", due_at: ago(2), lead_id: 1, agent: null, lead: { name: "Reserved", stage: "reserved", agent } },
+    { id: 9, body: "Call back", due_at: ago(2), lead_id: 2, agent: null, lead: { name: "Lost one", stage: "lost", agent } },
+  ];
+  assert.deepEqual(nudges({ leads, overview, reminders, fresh }, now).map((n) => n.key.split(":")[0]), ["papers"]);
+});

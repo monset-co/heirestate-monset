@@ -43,7 +43,7 @@ export default function Leads() {
 
   useEffect(() => {
     Promise.all([
-      every(() => supabase.from("leads").select("id, name, email, mobile, interest, category, looking_to, property_types, areas, buildings, budget_max, budget, source_site, stage, temperature, reserved_at, agent_id, created_at, agent:admin_users(name), listing:listings(title)").order("created_at", { ascending: false }).order("id")),
+      every(() => supabase.from("leads").select("id, name, email, mobile, interest, category, looking_to, property_types, areas, buildings, budget_min, budget_max, budget, source_site, stage, temperature, reserved_at, agent_id, created_at, agent:admin_users(name), listing:listings(title)").order("created_at", { ascending: false }).order("id")),
       every(() => supabase.from("lead_overview").select("*").order("id")),
     ]).then(([leads, overview]) => {
       const o = new Map(overview.map((r) => [r.id, r]));
@@ -192,7 +192,7 @@ export default function Leads() {
                         {l.property_types.slice(0, 2).map((t) => <Chip key={t} tone="violet">{t}</Chip>)}
                         {l.areas.slice(0, 2).map((a) => <Chip key={a} tone="sky">{a}</Chip>)}
                         {l.buildings.slice(0, 1).map((b) => <Chip key={b} tone="teal">{b}</Chip>)}
-                        {l.budget_max ? <Chip tone="gold">≤ ₱{l.budget_max.toLocaleString("en-PH")}</Chip> : null}
+                        {l.budget_max || l.budget_min ? <Chip tone="gold">{l.budget_min && l.budget_max ? `₱${l.budget_min.toLocaleString("en-PH")}–${l.budget_max.toLocaleString("en-PH")}` : l.budget_max ? `≤ ₱${l.budget_max.toLocaleString("en-PH")}` : `≥ ₱${l.budget_min.toLocaleString("en-PH")}`}</Chip> : null}
                         {!l.property_types.length && !l.areas.length && (l.interest || l.listing?.title) && <span className="truncate text-xs text-muted">{[l.interest, l.listing?.title].filter(Boolean).join(" · ")}</span>}
                       </span>
                     </td>

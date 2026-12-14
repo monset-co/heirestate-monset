@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, ImagePlus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { supabase, run, PHOTOS } from "../supabase";
 import { Live, LiveLi, SkeletonRows, toast } from "../motion";
-import { Empty, ErrorNote, btnDanger, btnGhost, card, input, ask } from "../ui";
+import { DropZone, Empty, ErrorNote, btnDanger, btnGhost, card, input, ask } from "../ui";
 
 // A photo, shrunk in the browser to at most 2000px wide and sent as WebP: smaller uploads, the same
 // look on the sites, and no image service to pay for.
@@ -45,9 +45,8 @@ export default function PhotosTab({ listingId }) {
       .then(setPhotos, (e) => setError(e.message));
   }, [listingId]);
 
-  async function upload(e) {
-    const files = [...e.target.files];
-    e.target.value = "";
+  async function upload(list) {
+    const files = [...list];
     setError("");
     if (!photos) return; // still loading: the order to add after isn't known yet
     let sort = photos.length ? Math.max(...photos.map((p) => p.sort)) + 1 : 0;
@@ -124,9 +123,10 @@ export default function PhotosTab({ listingId }) {
         <label className={`${btnGhost} cursor-pointer has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-gold ${busy ? "pointer-events-none opacity-60" : ""}`}>
           <ImagePlus className="size-4" aria-hidden />
           {busy || "Add photos"}
-          <input type="file" accept="image/*" multiple onChange={upload} disabled={!!busy} className="sr-only" />
+          <input type="file" accept="image/*" multiple onChange={(e) => (upload(e.target.files), (e.target.value = ""))} disabled={!!busy} className="sr-only" />
         </label>
       </div>
+      <DropZone accept="image/*" onFiles={upload} disabled={!!busy || !photos} label={busy || "Drop photos here, or click to pick"} />
       <ErrorNote error={error} />
       {!photos ? (
         <div className={card}><SkeletonRows n={3} /></div>

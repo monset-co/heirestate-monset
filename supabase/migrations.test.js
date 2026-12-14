@@ -311,6 +311,24 @@ assert.deepEqual(await found("pag-ib"), ["lease.pdf"]);
 assert.deepEqual(await found("avida maria"), [], "every word must be there");
 assert.deepEqual(await found("'):*&|!"), [], "punctuation only: nothing, no error");
 
+// tags: the team's list; a deleted tag leaves every file it was on, and Undo puts it back on those
+assert.ok((await admin("select count(*)::int n from doc_tags"))[0].n > 30, "seeded from the built-in list");
+assert.equal((await stranger("select count(*)::int n from doc_tags"))[0].n, 0);
+await admin("insert into doc_tags (name, grp) values ('Turnover Acceptance', 'Turnover')");
+await fails(() => admin("insert into doc_tags (name, grp) values ('turnover acceptance', 'Other')"), /duplicate key/);
+await fails(() => admin("insert into doc_tags (name, grp) values ('A, B', 'Other')"), /check constraint/);
+await admin("update library_files set tags = '{Turnover Acceptance,Valid ID}' where file_name = 'lease.pdf'");
+const gone = (await admin("select doc_tag_delete('Turnover Acceptance') ids"))[0].ids;
+assert.equal(gone.length, 1);
+assert.deepEqual((await admin("select tags from library_files where file_name = 'lease.pdf'"))[0].tags, ["Valid ID"]);
+assert.equal((await admin("select count(*)::int n from doc_tags where name = 'Turnover Acceptance'"))[0].n, 0);
+await admin("select doc_tag_restore('Turnover Acceptance', 'Turnover', 5, $1)", [gone]);
+assert.deepEqual((await admin("select tags from library_files where file_name = 'lease.pdf'"))[0].tags, ["Valid ID", "Turnover Acceptance"]);
+assert.deepEqual(await stranger("select doc_tag_delete('Valid ID') ids").then((r) => r[0].ids), [], "a stranger changes nothing");
+assert.equal((await admin("select count(*)::int n from doc_tags where name = 'Valid ID'"))[0].n, 1);
+// a budget range can't run backwards
+await fails(() => admin("insert into leads (source_site, name, mobile, budget_min, budget_max) values ('main', 'x', '0917', 50000, 20000)"), /budget_range/);
+
 // the bell: each admin's own alerts only
 await db.exec("insert into notifications (email, title, url) values ('agent@example.com', 'A task for you', '/notes'), ('heirestates.fh@gmail.com', 'New inquiry', '/leads/1')");
 assert.deepEqual((await agent("select title from notifications")).map((r) => r.title), ["A task for you"]);

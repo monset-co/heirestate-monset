@@ -13,6 +13,20 @@ import * as knowledge from "./knowledge.js";
 import * as drafts from "./drafts.js";
 import { WISHES, matches, tidyMobile } from "../src/match.js";
 import { TAGS } from "../src/doctags.js";
+
+// the team's Library tags (doc_tags, editable in the admin), kept a minute per Worker; the built-in
+// list if the table can't be read
+let tagCache = { at: 0, list: TAGS };
+export async function docTags(env) {
+  if (Date.now() - tagCache.at < 60_000) return tagCache.list;
+  try {
+    const rows = await db(env).get("doc_tags?select=name&order=sort,name");
+    tagCache = { at: Date.now(), list: rows.length ? rows.map((r) => r.name) : TAGS };
+  } catch (e) {
+    console.error("doc_tags", e);
+  }
+  return tagCache.list;
+}
 import { slugify } from "../../src/listings/rules.js";
 
 const TZ = "Asia/Manila";
@@ -38,13 +52,14 @@ const like = (cols, s) => `or=(${cols.map((c) => `${c}.ilike.*${q(s)}*`).join(",
 
 // The same for every request (no time, no asker), so Gemini's implicit cache can reuse it and the
 // tool list after it: cached tokens cost a fraction. Who's asking and when rides on their message.
-export function persona({ team }) {
+export function persona({ team, tags = TAGS }) {
   return `You are Mons, the personal assistant inside the Heir Estates admin, a real estate brokerage in Metro Cebu, Philippines.
 You are a secretary: warm, eager to help and thoroughly professional. Short, clear answers, like a capable assistant messaging her boss. Mirror the language you're written in (English, Tagalog, Cebuano or a mix).
 
 You talk in the team's shared chat, where each message says who wrote it, and in each person's private chat with you, where you also leave them reminders and suggestions of your own. You see only the chat's last 10 messages; for anything earlier ("like we discussed", "that client from last week"), use search_memory. The newest message starts in brackets with the current Manila time, who is asking (that is who you're talking with now), which chat it is, and the admin page they have open.
 The page they have open is what "this", "here", "this lead" or "this unit" mean: /leads/<id> is lead <id>, /inventory?open=<id> is property <id>, /calendar?day=YYYY-MM-DD is that day. Look it up before answering. Don't bring the page up when the question isn't about it.
 The team: ${team.map((t) => `${t.name} <${t.email}>`).join("; ")}.
+The Library's tags (use only these, exactly as written): ${tags.join("; ")}.
 
 How you work:
 - Look things up with your tools before answering. Never invent a lead, property, price, date or file. If a tool finds nothing, say so.
@@ -121,6 +136,7 @@ const LEAD_PROPS = {
   email: s(),
   interest: s("What they asked about"),
   budget: s("Their budget in their own words"),
+  budget_min: { type: "integer", description: "Pesos: the least they'd spend, when they gave a range (a month, for rentals)" },
   budget_max: { type: "integer", description: "Pesos: the most they'll pay (a month, for rentals)" },
   category: { type: "string", enum: ["pre-selling", "rentals", "brokerage"] },
   looking_to: { type: "array", items: { type: "string", enum: ["Rent", "Buy resale", "Buy pre-selling", "Assume balance", "Sell or lease out"] } },
@@ -179,7 +195,7 @@ const fields = (o, props, clear) => clean(pick(o, props, clear), props);
 const peso = new Intl.NumberFormat("en-PH");
 const listChanges = (c) =>
   Object.entries(c)
-    .map(([k, v]) => `${k.replace(/_/g, " ")} ${v === null ? "cleared" : Array.isArray(v) ? v.join(", ") || "none" : typeof v === "boolean" ? (v ? "yes" : "no") : /price|budget_max/.test(k) ? `₱${peso.format(v)}` : String(v).slice(0, 60)}`)
+    .map(([k, v]) => `${k.replace(/_/g, " ")} ${v === null ? "cleared" : Array.isArray(v) ? v.join(", ") || "none" : typeof v === "boolean" ? (v ? "yes" : "no") : /price|budget_m(in|ax)/.test(k) ? `₱${peso.format(v)}` : String(v).slice(0, 60)}`)
     .join("; ");
 // the database's refusal ("violates check constraint …") as words she can pass on
 function dbSaid(e) {
@@ -337,7 +353,7 @@ const ACT_TOOLS = [
       type: "object",
       properties: {
         ids: { type: "array", items: { type: "integer" } },
-        tags: { type: "array", items: { type: "string", enum: TAGS } },
+        tags: { type: "array", items: { type: "string" }, description: "From the team's Library tags (listed in your instructions)" },
         inventory_id: { type: "integer", nullable: true },
         listing_id: { type: "integer", nullable: true },
       },
@@ -370,7 +386,7 @@ const ACT_TOOLS = [
         file: { type: "string", description: "The file's name in the chat" },
         inventory_id: { type: "integer" },
         listing_id: { type: "integer" },
-        tags: { type: "array", items: { type: "string", enum: TAGS } },
+        tags: { type: "array", items: { type: "string" }, description: "From the team's Library tags (listed in your instructions)" },
         name: { type: "string", description: "A clearer file name, if the one sent isn't (keep the ending)" },
       },
       required: ["file"],
@@ -552,8 +568,9 @@ export function actions(env, token, me, team) {
       if (!list.length) throw fail("Which files? I need their ids from search_documents");
       const c = {};
       if (Array.isArray(tags)) {
-        const bad = tags.filter((t) => !TAGS.includes(t));
-        if (bad.length) throw fail(`${bad.join(", ")} isn't a tag. The tags: ${TAGS.join(", ")}`);
+        const known = await docTags(env);
+        const bad = tags.filter((t) => !known.includes(t));
+        if (bad.length) throw fail(`${bad.join(", ")} isn't a tag. The tags: ${known.join(", ")}`);
         c.tags = [...new Set(tags)].slice(0, 12);
       }
       let where = null;
@@ -951,7 +968,7 @@ const TOOLS = [
       type: "object",
       properties: {
         text: { type: "string", description: "Words in its name or anywhere inside it (a clause, a unit, a client, Pag-IBIG); each match comes with what it says there" },
-        tag: { type: "string", enum: TAGS },
+        tag: { type: "string", description: "One of the team's Library tags (listed in your instructions)" },
         inventory_id: { type: "integer" },
         listing_id: { type: "integer" },
         shelf: { type: "string", enum: ["documents", "presentations", "photos"] },
@@ -1033,7 +1050,7 @@ function tools(env, token, team) {
     // the Matches tab's own scoring (admin/src/match.js), so she and the page agree
     async match_listings({ lead_id, limit }) {
       const [[lead], inventory] = await Promise.all([
-        u.get(`leads?select=id,name,looking_to,property_types,areas,buildings,near,near_km,furnishings,budget_max,needed_by,priorities&id=eq.${Number(lead_id)}`),
+        u.get(`leads?select=id,name,looking_to,property_types,areas,buildings,near,near_km,furnishings,budget_min,budget_max,needed_by,priorities&id=eq.${Number(lead_id)}`),
         u.get("inventory?select=id,status,type,location,building,lat,lng,furnishing,price,price_text,available,available_from&limit=2000"),
       ]);
       if (!lead) return { error: `No lead #${lead_id}` };
@@ -1135,7 +1152,7 @@ function tools(env, token, team) {
         inside = new Map((await u.call("rpc/search_library", { method: "POST", body: JSON.stringify({ q: term(text) }) })).map((h) => [h.id, h.snippet]));
         f.push(`or=(file_name.ilike.*${q(term(text))}*${inside.size ? `,id.in.(${[...inside.keys()].join(",")})` : ""})`);
       }
-      if (TAGS.includes(tag)) f.push(`tags=cs.${q(`{"${tag}"}`)}`);
+      if (tag && (await docTags(env)).includes(tag)) f.push(`tags=cs.${q(`{"${tag}"}`)}`);
       if (Number.isInteger(inventory_id)) f.push(`inventory_id=eq.${inventory_id}`);
       if (Number.isInteger(listing_id)) f.push(`listing_id=eq.${listing_id}`);
       if (["documents", "presentations", "photos"].includes(shelf)) f.push(`shelf=eq.${shelf}`);
@@ -1758,7 +1775,8 @@ export async function chat(req, env, me, token) {
     const link = Number.isInteger(inventory_id) ? { inventory_id } : Number.isInteger(listing_id) ? { listing_id } : null;
     if (!link) return { error: "Which property? Give its inventory_id (search_inventory) or a listing_id" };
     if (photo && !link.inventory_id) return { error: "Photos go on an Inventory property (inventory_id); a listing's website photos are on its Photos tab" };
-    const bad = (tags ?? []).filter((t) => !TAGS.includes(t));
+    const known = await docTags(env);
+    const bad = (tags ?? []).filter((t) => !known.includes(t));
     if (bad.length) return { error: `${bad.join(", ")} isn't a tag` };
     if (!room()) return { error: "That's enough changes for one message; ask me to carry on in the next" };
     const where = link.inventory_id ? await act.listing(link.inventory_id) : (await u.get(`listings?select=id,title&id=eq.${link.listing_id}`))[0];
@@ -1798,7 +1816,7 @@ export async function chat(req, env, me, token) {
     ? async () => (await db(env).get(`mons_stops?select=run&run=eq.${runId}&email=eq.${q(me.email)}`).catch(() => [])).length > 0
     : null;
   try {
-    reply = await answer(env, { system: persona({ team }), contents, run, usage, stopped });
+    reply = await answer(env, { system: persona({ team, tags: await docTags(env) }), contents, run, usage, stopped });
     if (usage.stopped) reply = changes.length || proposals.length || drafted.length ? "Stopped. Here's what I'd already done:" : "Stopped.";
   } catch (e) {
     console.error("mons", e);

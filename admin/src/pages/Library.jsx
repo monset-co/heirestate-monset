@@ -9,7 +9,7 @@ import { supabase, run } from "../supabase";
 import { Live, LiveLi, SkeletonRows, toast } from "../motion";
 import { Empty, ErrorNote, Modal, PageHeader, Select, ask, btn, btnGhost, card, input, deleteWithUndo, putBack } from "../ui";
 import { ago } from "../crm";
-import { TAG_GROUPS } from "../doctags";
+import { TagFilter, TagPicker } from "../Tags";
 import { ICON, Viewer, kindOf, size } from "./FilesTab";
 
 export const BUCKET = "library";
@@ -98,7 +98,7 @@ export async function addToLibrary(shelf, file, link = {}, name = file.name) {
 
 // Tag a file and file it under a property or listing. The properties are typed into a native
 // list, so any of hundreds can be found by a word of its name.
-export function FileIt({ file, onSaved }) {
+export function FileIt({ file, onSaved, onTagRemoved, onTagRestored }) {
   const [tags, setTags] = useState(file.tags ?? []);
   const p = propertyOf(file);
   const [where, setWhere] = useState(p ? `${p.key.startsWith("i") ? "Property" : "Listing"} #${p.key.slice(1)} · ${p.name}` : "");
@@ -130,7 +130,6 @@ export function FileIt({ file, onSaved }) {
       setBusy(false);
     }
   }
-  const toggle = (t) => setTags((ts) => (ts.includes(t) ? ts.filter((x) => x !== t) : [...ts, t].slice(0, 12)));
   return (
     <form onSubmit={save} className="grid gap-4 text-sm">
       <p className="truncate text-muted">{(file.batch ?? [file]).map((f) => f.file_name).join(", ")}</p>
@@ -139,18 +138,7 @@ export function FileIt({ file, onSaved }) {
         <input list="library-places" value={where} onChange={(e) => setWhere(e.target.value)} placeholder="Type a building, unit, owner's name, code or listing…" className={input} />
         <datalist id="library-places">{places.map((x) => <option key={x} value={x} />)}</datalist>
       </label>
-      {TAG_GROUPS.map(([group, ts]) => (
-        <fieldset key={group} className="grid gap-1.5">
-          <legend className="label mb-1.5 text-ink">{group}</legend>
-          <div className="flex flex-wrap gap-1.5">
-            {ts.map((t) => (
-              <button key={t} type="button" aria-pressed={tags.includes(t)} onClick={() => toggle(t)} className={`press rounded-full border px-2.5 py-1 text-xs font-medium ${tags.includes(t) ? "border-navy bg-navy text-cream" : "border-line bg-surface text-fg hover:border-muted/50"}`}>
-                {t}
-              </button>
-            ))}
-          </div>
-        </fieldset>
-      ))}
+      <TagPicker value={tags} onChange={setTags} onRemoved={onTagRemoved} onRestored={onTagRestored} />
       <ErrorNote error={error} />
       <button type="submit" className={btn} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
     </form>
@@ -167,7 +155,8 @@ export default function Library({ shelf }) {
   const q = params.get("q") ?? "";
   const kind = params.get("kind") ?? "";
   const by = params.get("by") ?? "";
-  const tag = params.get("tag") ?? "";
+  // tags picked in the filter: a file with any of them shows (?tag=A,B)
+  const picked = useMemo(() => (params.get("tag") ?? "").split(",").filter(Boolean), [params]);
   const grouped = params.get("group") === "property";
   const sort = SORTS[params.get("sort")] ? params.get("sort") : "new";
   const setParam = (k, v) => setParams((p) => (v ? p.set(k, v) : p.delete(k), p), { replace: true });
@@ -288,7 +277,12 @@ export default function Library({ shelf }) {
   }, [typed]);
   const kinds = useMemo(() => KINDS.map(([k]) => [k, (files ?? []).filter((f) => kindName(f.file_name) === k).length]).filter(([, n]) => n), [files]);
   const people = useMemo(() => [...new Set((files ?? []).map((f) => f.uploaded_by).filter(Boolean))].sort(), [files]);
-  const tagsHere = useMemo(() => [...new Set((files ?? []).flatMap((f) => f.tags ?? []))].sort(), [files]);
+  // how many files here have each tag, for the filter
+  const tagCounts = useMemo(() => {
+    const m = new Map();
+    for (const f of files ?? []) for (const t of f.tags ?? []) m.set(t, (m.get(t) ?? 0) + 1);
+    return m;
+  }, [files]);
   // a search finds a file by its name, kind, tags, who added it, and the property it's filed under
   // (its building, area, owner's name and codes); what's inside comes from search_library. Built once
   // per list, not on every keystroke.
@@ -300,9 +294,28 @@ export default function Library({ shelf }) {
     if (!files) return null;
     const want = words(typed).split(/\s+/).filter(Boolean);
     return files
-      .filter((f) => (!kind || kindName(f.file_name) === kind) && (!by || f.uploaded_by === by) && (!tag || f.tags?.includes(tag)) && (want.every((w) => texts.get(f.id).includes(w)) || inside?.has(f.id)))
+      .filter((f) => (!kind || kindName(f.file_name) === kind) && (!by || f.uploaded_by === by) && (!picked.length || picked.some((t) => f.tags?.includes(t))) && (want.every((w) => texts.get(f.id).includes(w)) || inside?.has(f.id)))
       .sort(SORTS[sort][1]);
-  }, [files, texts, typed, kind, by, tag, sort, inside]);
+  }, [files, texts, typed, kind, by, picked, sort, inside]);
+  // the properties and listings the search names (by building, area, owner or code), each a link to
+  // its card: loaded the first time someone searches, then kept
+  const [places, setPlaces] = useState(null);
+  useEffect(() => {
+    if (places || typed.trim().length < 2) return;
+    Promise.all([
+      run(supabase.from("inventory").select("id, type, building, location, source, rph_code, fh_code").order("updated_at", { ascending: false }).limit(3000)),
+      run(supabase.from("listings").select("id, title, location").order("updated_at", { ascending: false }).limit(1000)),
+    ]).then(([inv, lis]) => setPlaces({ inv, lis }), () => setPlaces({ inv: [], lis: [] }));
+  }, [typed, places]);
+  const placeHits = useMemo(() => {
+    const want = words(typed).split(/\s+/).filter(Boolean);
+    if (!places || !want.length || typed.trim().length < 2) return [];
+    const hit = (text) => want.every((w) => words(text).includes(w));
+    return [
+      ...places.inv.filter((r) => hit(propertyWords(r))).map((r) => ({ key: `i${r.id}`, name: [r.type, r.building ?? r.location].filter(Boolean).join(", ") || `Property #${r.id}`, sub: r.source, to: `/inventory?open=${r.id}`, kind: "Inventory" })),
+      ...places.lis.filter((l) => hit(`${l.title} ${l.location ?? ""}`)).map((l) => ({ key: `l${l.id}`, name: l.title, sub: l.location, to: `/listings/${l.id}`, kind: "Listing" })),
+    ].slice(0, 8);
+  }, [places, typed]);
   // grouped: a folder for each property with more than one file; the rest stay loose below
   const folders = useMemo(() => {
     if (!grouped || !shown) return [];
@@ -313,7 +326,7 @@ export default function Library({ shelf }) {
   }, [grouped, shown]);
   const inFolder = new Set(folders.flatMap((d) => d.files.map((f) => f.id)));
   const loose = shown?.filter((f) => !inFolder.has(f.id));
-  const filtering = !!(q || kind || by || tag);
+  const filtering = !!(q || kind || by || picked.length);
   const small = "press grid size-9 pointer-coarse:size-11 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg";
 
   // one file's row: open it, its tags and property, then tag, rename, download, delete
@@ -338,7 +351,7 @@ export default function Library({ shelf }) {
         {/* its tags and property: a tap on a tag shows everything tagged so */}
         <span className="hidden max-w-[45%] flex-wrap justify-end gap-1 sm:flex">
           {(f.tags ?? []).map((t) => (
-            <button key={t} type="button" onClick={() => setParam("tag", t)} className="press rounded-full bg-sunken px-2 py-0.5 text-xs text-fg hover:bg-line">{t}</button>
+            <button key={t} type="button" onClick={() => setParam("tag", t)} title={`Show everything tagged ${t}`} className="press rounded-full bg-sunken px-2 py-0.5 text-xs text-fg hover:bg-line">{t}</button>
           ))}
           {!grouped && propertyOf(f) && (
             <Link to={propertyOf(f).to} className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-xs text-muted hover:text-fg">
@@ -419,12 +432,7 @@ export default function Library({ shelf }) {
               {people.map((p) => <option key={p} value={p}>{`Added by ${p.split("@")[0]}`}</option>)}
             </Select>
           )}
-          {tagsHere.length > 0 && (
-            <Select aria-label="Tagged as" value={tag} onChange={(e) => setParam("tag", e.target.value)} className={`${input} w-auto min-w-40 flex-1 sm:flex-none`}>
-              <option value="">Any tag</option>
-              {tagsHere.map((t) => <option key={t} value={t}>{t}</option>)}
-            </Select>
-          )}
+          <TagFilter value={picked} onChange={(ts) => setParam("tag", ts.join(","))} counts={tagCounts} />
           <button type="button" aria-pressed={grouped} onClick={() => setParam("group", grouped ? "" : "property")} className={`${btnGhost} ${grouped ? "border-navy bg-navy text-cream" : ""}`}>
             <Folder className="size-4" aria-hidden /> By property
           </button>
@@ -480,6 +488,25 @@ export default function Library({ shelf }) {
             </ul>
           )}
         </div>
+        {placeHits.length > 0 && (
+          <div className="-mt-1 grid gap-1.5">
+            <p className="text-xs text-muted">Properties and listings that match</p>
+            <ul className="flex flex-wrap gap-2">
+              {placeHits.map((h) => (
+                <li key={h.key}>
+                  <Link to={h.to} className="press inline-flex max-w-[22rem] items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-fg hover:border-muted/50">
+                    <Folder className="size-4 shrink-0 text-gold-ink" aria-hidden />
+                    <span className="min-w-0 truncate">
+                      <span className="font-medium">{h.name}</span>
+                      {h.sub && <span className="text-muted"> · {h.sub}</span>}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted">{h.kind} →</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {shown?.length > 0 && filtering && (
           <p className="-mt-2 flex items-center gap-3 text-xs text-muted">
             {shown.length} of {files.length}
@@ -498,6 +525,9 @@ export default function Library({ shelf }) {
               setFiles((fs) => fs.map((x) => (x.id === row.id ? row : x)));
               setFiling(null);
             }}
+            // a tag deleted (or brought back) changes files beyond this one: the list shows it at once
+            onTagRemoved={(t, ids) => setFiles((fs) => fs.map((x) => (ids.includes(x.id) ? { ...x, tags: x.tags.filter((y) => y !== t) } : x)))}
+            onTagRestored={(t, ids) => setFiles((fs) => fs.map((x) => (ids.includes(x.id) && !x.tags.includes(t) ? { ...x, tags: [...x.tags, t] } : x)))}
           />
         )}
       </Modal>

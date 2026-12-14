@@ -160,7 +160,8 @@ async function geo(q) {
 // Reminders that have come due and not been emailed: one email each to its agent (or every admin)
 async function remind(env) {
   const due = await db(env).get(
-    `reminders?select=id,body,due_at,lead_id,agent:admin_users(email,name),lead:leads(name,agent:admin_users(email))&done_at=is.null&emailed_at=is.null&due_at=lte.${q(new Date().toISOString())}&limit=50`
+    // a closed or lost lead's reminders stay quiet: the deal is over (they wait, unsent, if it reopens)
+    `reminders?select=id,body,due_at,lead_id,agent:admin_users(email,name),lead:leads!inner(name,stage,agent:admin_users(email))&lead.stage=not.in.(closed,lost)&done_at=is.null&emailed_at=is.null&due_at=lte.${q(new Date().toISOString())}&limit=50`
   );
   if (!due.length) return;
   const everyone = (await db(env).get("admin_users?select=email&active=eq.true")).map((a) => a.email);

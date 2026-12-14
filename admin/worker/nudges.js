@@ -5,6 +5,7 @@
 //   papers   a reserved buyer with a week or less on the 30-day clock and papers still missing
 //   overdue  a follow-up reminder left undone a day past its time
 //   match    a property added to the inventory in the last day that fits an open lead
+// Once a lead is reserved only the papers clock is said; closed and lost leads get nothing (QUIET).
 import { db } from "./supabase.js";
 import { notify } from "./push.js";
 import { matches } from "../src/match.js";
@@ -14,6 +15,7 @@ const DAY = 864e5;
 const q = encodeURIComponent;
 const day = (t) => new Date(t).toLocaleDateString("en-PH", { timeZone: TZ, weekday: "short", day: "numeric", month: "short" });
 const lead = (l) => `[${l.name}](/leads/${l.id})`;
+const QUIET = ["reserved", "closed", "lost"]; // no follow-up nudges or matches: the deal is decided
 const PAPERS = 4; // ids, income, reservation, payments: the Contract to Sell comes later (lead_overview)
 
 // What to say, to whom: pure, so mons.test.js-style checks can run it on made-up rows.
@@ -26,7 +28,8 @@ export function nudges({ leads, overview, reminders, fresh }, now = Date.now()) 
     if (!to || !o) continue;
     const quiet = now - Date.parse(o.last_contact_at);
     const nextStep = o.next_step_at && Date.parse(o.next_step_at) > now;
-    if (l.temperature === "hot" && quiet > 3 * DAY && !nextStep)
+    const decided = QUIET.includes(l.stage);
+    if (!decided && l.temperature === "hot" && quiet > 3 * DAY && !nextStep)
       out.push({
         key: `cold:${l.id}:${o.last_contact_at.slice(0, 10)}`,
         to,
@@ -41,7 +44,8 @@ export function nudges({ leads, overview, reminders, fresh }, now = Date.now()) 
           text: `${lead(l)} has ${left} day${left === 1 ? "" : "s"} left on the 30-day papers clock, with ${o.papers_verified ?? 0} of ${PAPERS} papers verified.`,
         });
     }
-    for (const { p } of matches(l, fresh, 3))
+    if (!decided)
+      for (const { p } of matches(l, fresh, 3))
       out.push({
         key: `match:${l.id}:${p.id}`,
         to,
@@ -50,7 +54,7 @@ export function nudges({ leads, overview, reminders, fresh }, now = Date.now()) 
   }
   for (const r of reminders) {
     const to = (r.agent?.active && r.agent.email) || (r.lead?.agent?.active && r.lead.agent.email);
-    if (to && r.lead)
+    if (to && r.lead && !QUIET.includes(r.lead.stage))
       out.push({ key: `overdue:${r.id}`, to, text: `Your follow-up for ${lead({ id: r.lead_id, name: r.lead.name })} has been due since ${day(r.due_at)}: "${r.body}"` });
   }
   return out;
@@ -65,11 +69,11 @@ export async function run(env, now = Date.now()) {
   const iso = (ms) => q(new Date(ms).toISOString());
   const [leads, reminders, fresh] = await Promise.all([
     d.get(
-      "leads?select=id,name,stage,temperature,reserved_at,looking_to,property_types,areas,buildings,near,near_km,furnishings,budget_max,needed_by,priorities,agent:admin_users(email,active)" +
+      "leads?select=id,name,stage,temperature,reserved_at,looking_to,property_types,areas,buildings,near,near_km,furnishings,budget_min,budget_max,needed_by,priorities,agent:admin_users(email,active)" +
         "&stage=in.(new,contacted,searching,viewing,negotiation,reserved)&agent_id=not.is.null&limit=2000"
     ),
     // a day late, but not ancient: turning this on mustn't bring up every forgotten one at once
-    d.get(`reminders?select=id,body,due_at,lead_id,agent:admin_users(email,active),lead:leads(name,agent:admin_users(email,active))&done_at=is.null&due_at=lt.${iso(now - DAY)}&due_at=gt.${iso(now - 14 * DAY)}&limit=200`),
+    d.get(`reminders?select=id,body,due_at,lead_id,agent:admin_users(email,active),lead:leads!inner(name,stage,agent:admin_users(email,active))&lead.stage=not.in.(${QUIET})&done_at=is.null&due_at=lt.${iso(now - DAY)}&due_at=gt.${iso(now - 14 * DAY)}&limit=200`),
     d.get(`inventory?select=id,status,type,location,building,lat,lng,furnishing,price,price_text,available,available_from&created_at=gt.${iso(now - DAY)}&limit=200`),
   ]);
   // ponytail: one in.() list of every open lead; chunk it if open leads ever run into the thousands

@@ -57,6 +57,7 @@ export default function LeadForm({ lead, onSaved }) {
     areas: lead.areas ?? [],
     buildings: lead.buildings ?? [],
     furnishings: lead.furnishings ?? [],
+    budget_min: lead.budget_min ? peso(lead.budget_min) : "",
     budget: lead.budget_max ? peso(lead.budget_max) : "",
     needed_by: lead.needed_by ?? "",
     near: lead.near ?? "",
@@ -76,6 +77,7 @@ export default function LeadForm({ lead, onSaved }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const handAdded = isNew || lead.source_site in SOURCES; // a site's form keeps its source
   const budget = pesos(f.budget);
+  const floor = pesos(f.budget_min);
   const same = useSameLead(f.mobile, f.email, lead.id);
   const mobile = f.mobile.trim() ? tidyMobile(f.mobile) : "";
 
@@ -83,7 +85,8 @@ export default function LeadForm({ lead, onSaved }) {
     e.preventDefault();
     setError("");
     if (mobile === null) return setError("That mobile number doesn't look right. Use 0917 123 4567, or + and the country code for numbers abroad.");
-    if (f.budget.trim() && budget === null) return setError("Write the budget as an amount: 45000, 45k or 1.5M.");
+    if ((f.budget.trim() && budget === null) || (f.budget_min.trim() && floor === null)) return setError("Write the budget as an amount: 45000, 45k or 1.5M.");
+    if (floor != null && budget != null && floor > budget) return setError("The lowest budget is above the highest. Swap them, or clear one.");
     const out = {
       name: f.name.trim(),
       mobile: mobile ?? "",
@@ -95,6 +98,7 @@ export default function LeadForm({ lead, onSaved }) {
       areas: f.areas,
       buildings: f.buildings,
       furnishings: f.furnishings,
+      budget_min: floor,
       budget_max: budget,
       needed_by: f.needed_by || null,
       near: f.near || null,
@@ -185,6 +189,13 @@ export default function LeadForm({ lead, onSaved }) {
           <Select multiple value={f.furnishings} onChange={set("furnishings")} placeholder="Any" className={input}>
             {FURNISHING.map((k) => <option key={k} value={k}>{k}</option>)}
           </Select>
+        </Field>
+        {/* a range: from (optional) to at most; matches outside it count against the budget */}
+        <Field label={f.looking_to.includes("Rent") ? "Budget a month, from" : "Budget, from"} hint={floor ? peso(floor) : "Optional: the least they'd spend"}>
+          <span className="relative block">
+            <span aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-muted">₱</span>
+            <input inputMode="decimal" aria-label="Budget, from" value={f.budget_min.replace(/^₱/, "")} onChange={set("budget_min")} onBlur={() => floor && setF({ ...f, budget_min: peso(floor) })} className={`${input} pl-7 tabular-nums`} />
+          </span>
         </Field>
         <Field label={f.looking_to.includes("Rent") ? "Budget a month, at most" : "Budget, at most"} hint={budget ? peso(budget) : "45000, 45k or 1.5M"}>
           <span className="relative block">

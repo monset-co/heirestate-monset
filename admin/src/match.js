@@ -128,7 +128,8 @@ export function fit(lead, p, today = MANILA_DAY.format(new Date())) {
     // a property with no position yet can't be shown near; it doesn't count against, it just doesn't count
     near: lead.near && lead.near_km ? (distance(p, lead.near) ?? Infinity) <= lead.near_km : null,
     furnishing: lead.furnishings?.length ? lead.furnishings.includes(p.furnishing) : null,
-    budget: lead.budget_max ? p.price != null && p.price <= lead.budget_max : null,
+    // within their range: at most budget_max and, when they gave one, at least budget_min
+    budget: lead.budget_max || lead.budget_min ? p.price != null && (!lead.budget_max || p.price <= lead.budget_max) && (!lead.budget_min || p.price >= lead.budget_min) : null,
     // free by the day they need it: available now, or freeing up on or before it
     when: p.available_from ? (lead.needed_by ? p.available_from <= lead.needed_by : p.available_from <= today) : p.available !== false,
   };

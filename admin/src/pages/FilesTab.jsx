@@ -39,7 +39,25 @@ export function kindOf(name) {
 export const ICON = { pdf: FileText, image: FileImage, office: FileSpreadsheet, csv: FileSpreadsheet };
 export const size =(b) => (b == null ? "" : b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1)} MB`);
 
-/** Stores one file in a lead's folder; the row comes back. Used here and by the WhatsApp inbox. */
+// a lead's folder, as the Library's tag its copy on the reserved unit gets
+const FOLDER_TAG = { ids: "Valid ID", income: "Proof of Income", reservation: "Reservation Agreement", contract: "Contract to Sell", payments: "Official or Acknowledgement Receipt" };
+const LIBRARY_TYPES = ["pdf", "docx", "xlsx", "pptx", "jpg", "jpeg", "png", "webp"]; // what the Library's Documents takes (not HEIC)
+
+// A lead with a reserved unit (leads.inventory_id): the paper also goes on that unit's Inventory card,
+// named for the lead and tagged by its folder. A copy that fails says so, but the lead keeps its file.
+async function copyToUnit(leadId, folder, file, name) {
+  if (!LIBRARY_TYPES.includes(ext(name))) return;
+  try {
+    const lead = await run(supabase.from("leads").select("name, inventory_id").eq("id", leadId).maybeSingle());
+    if (!lead?.inventory_id) return;
+    const { addToLibrary } = await import("./Library");
+    await addToLibrary("documents", file, { inventory_id: lead.inventory_id, tags: FOLDER_TAG[folder] ? [FOLDER_TAG[folder]] : [] }, `${lead.name} - ${name}`.slice(0, 200));
+  } catch (err) {
+    toast(`${name} is on the lead, but couldn't go on its unit's card: ${err.message}`, { error: true });
+  }
+}
+
+/** Stores one file in a lead's folder (and on its reserved unit's card); the row comes back. Used here and by the WhatsApp inbox. */
 export async function saveFile(leadId, folder, file, name = file.name) {
   const type = TYPES[ext(name)];
   if (!type) throw new Error(`${name}: only PDF, photos, Word, Excel and PowerPoint files`);
@@ -47,7 +65,9 @@ export async function saveFile(leadId, folder, file, name = file.name) {
   const path = `${leadId}/${crypto.randomUUID()}-${name.replace(/[^\w.-]+/g, "_").slice(-120)}`;
   await run(supabase.storage.from(FILES).upload(path, file, { contentType: type }));
   try {
-    return await run(supabase.from("lead_files").insert({ lead_id: leadId, folder, file_path: path, file_name: name.slice(0, 200), size: file.size }).select().single());
+    const row = await run(supabase.from("lead_files").insert({ lead_id: leadId, folder, file_path: path, file_name: name.slice(0, 200), size: file.size }).select().single());
+    await copyToUnit(leadId, folder, file, name);
+    return row;
   } catch (err) {
     await supabase.storage.from(FILES).remove([path]); // no file without its row
     throw err;

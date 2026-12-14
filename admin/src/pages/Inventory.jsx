@@ -357,14 +357,18 @@ export function PropertyView({ row: r, onEdit, onStatus }) {
   const [view, setView] = useStored("inventory-card-view", "card"); // card or table, kept on this device
   // its page on the websites, once it's been put there and published: the link a client can open
   const [web, setWeb] = useState(null);
+  // the leads that reserved (or closed on) this unit (leads.inventory_id), each a link to the lead
+  const [takenBy, setTakenBy] = useState([]);
   useEffect(() => {
     setWeb(null);
+    setTakenBy([]);
     if (!r.id) return;
     let alive = true;
     run(supabase.from("listings").select("slug, project").eq("inventory_id", r.id).eq("published", true).neq("status", "hidden").limit(1)).then(
       ([l]) => alive && setWeb(l ? `https://${l.project ? `${l.project}.` : ""}${DOMAIN}/listings/${l.slug}` : null),
       () => {}
     );
+    run(supabase.from("leads").select("id, name, stage").eq("inventory_id", r.id).limit(5)).then((l) => alive && setTakenBy(l), () => {});
     return () => {
       alive = false;
     };
@@ -404,6 +408,16 @@ export function PropertyView({ row: r, onEdit, onStatus }) {
             ))}
           </span>
         </div>
+      )}
+      {takenBy.length > 0 && (
+        <p className="flex flex-wrap items-center gap-2 rounded-lg border border-gold/40 bg-gold/10 px-3 py-2 text-sm">
+          <span className="text-muted">{takenBy.some((l) => l.stage === "closed") ? "Taken by" : "Reserved by"}</span>
+          {takenBy.map((l) => (
+            <Link key={l.id} to={`/leads/${l.id}`} className="font-medium text-fg underline decoration-gold/60 underline-offset-2 hover:decoration-gold">
+              {l.name}
+            </Link>
+          ))}
+        </p>
       )}
       {r.id && view === "table" ? (
         <PropertyTable row={r} />

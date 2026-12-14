@@ -1,4 +1,4 @@
-import { BellRing, CalendarPlus, ChevronLeft, Mail, MessageCircle, Pencil, Phone, PhoneCall, Plus, Trash2 } from "lucide-react";
+import { BellRing, Building2, CalendarPlus, ChevronLeft, ChevronRight, Mail, MessageCircle, Pencil, Phone, PhoneCall, Plus, Trash2, X } from "lucide-react";
 import Matches, { Chip } from "./Matches";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -41,7 +41,7 @@ export default function LeadDetail() {
     setChat(null);
     setOverview(null);
     setError("");
-    run(supabase.from("leads").select("*, listing:listings(id, title)").eq("id", id).maybeSingle()).then(keep((row) => (row ? setLead(row) : setError("No such lead. It may have been deleted."))), keep((e) => setError(e.message)));
+    run(supabase.from("leads").select(LEAD).eq("id", id).maybeSingle()).then(keep((row) => (row ? setLead(row) : setError("No such lead. It may have been deleted."))), keep((e) => setError(e.message)));
     run(supabase.from("lead_notes").select(NOTE).eq("lead_id", id).order("created_at", { ascending: false })).then(keep(setNotes), keep((e) => setError(e.message)));
     run(supabase.from("wa_threads").select(THREAD).eq("lead_id", id).limit(1).maybeSingle()).then(keep(setChat), () => {});
     run(supabase.from("lead_overview").select("*").eq("id", id).maybeSingle()).then(keep(setOverview), () => {});
@@ -251,6 +251,68 @@ function LeadChat({ lead, chat, setChat, onNote }) {
   );
 }
 
+// a lead with what it came from on the website and the unit it reserved (leads.inventory_id)
+const LEAD = "*, listing:listings(id, title), unit:inventory(id, type, building, location, price, price_text, status)";
+const unitName = (u) => [u.type, u.building ?? u.location].filter(Boolean).join(", ") || `Property #${u.id}`;
+
+// The unit a lead reserved: its Inventory card, a tap away, or a picker to say which when it's not
+// set yet (straight after moving to Reserved). Saves as it's picked, with Undo.
+function ReservedUnit({ lead, change, busy }) {
+  const [units, setUnits] = useState(null);
+  const [typed, setTyped] = useState("");
+  const [picking, setPicking] = useState(!lead.inventory_id);
+  const want = picking || !lead.inventory_id;
+  useEffect(() => {
+    if (!want || units) return;
+    run(supabase.from("inventory").select("id, type, building, location, source").order("updated_at", { ascending: false }).limit(3000)).then(
+      (r) => setUnits(r.map((u) => [`#${u.id} · ${[unitName(u), u.building && u.location, u.source && `Owner: ${u.source}`].filter(Boolean).join(" · ")}`, u.id])),
+      () => setUnits([])
+    );
+  }, [want, units]);
+  async function save(id) {
+    await change({ inventory_id: id }, id ? "Reserved unit saved. Its papers go on its Inventory card too." : "Reserved unit removed");
+    setPicking(false);
+    setTyped("");
+  }
+  const u = lead.unit;
+  if (u && !picking)
+    return (
+      <div className="flex items-stretch gap-2">
+        <Link to={`/inventory?open=${u.id}`} className="group flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-line bg-bg px-3 py-2.5 hover:border-muted/50">
+          <Building2 className="size-5 shrink-0 text-gold-ink" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium text-fg group-hover:text-accent-ink">{unitName(u)}</span>
+            <span className="block truncate text-xs text-muted">{[u.building && u.location, u.price != null ? peso(u.price) : u.price_text, u.status?.join(", ")].filter(Boolean).join(" · ")}</span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
+        </Link>
+        <button type="button" disabled={busy} onClick={() => setPicking(true)} className="press rounded-md px-2 text-xs font-medium text-accent-ink hover:bg-sunken">
+          Change
+        </button>
+      </div>
+    );
+  const id = units?.find(([label]) => label === typed)?.[1];
+  return (
+    <div className="flex gap-2">
+      <input list="reserved-units" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Which unit? Type a building, owner or #id" aria-label="Reserved unit" className={input} />
+      <datalist id="reserved-units">{(units ?? []).map(([label]) => <option key={label} value={label} />)}</datalist>
+      <button type="button" className={btn} disabled={busy || !id} onClick={() => save(id)}>
+        Save
+      </button>
+      {u && (
+        <button type="button" className={btnGhost} onClick={() => setPicking(false)}>
+          Cancel
+        </button>
+      )}
+      {lead.inventory_id && (
+        <button type="button" className={btnGhost} disabled={busy} onClick={() => save(null)} aria-label="Remove the reserved unit">
+          <X className="size-4" aria-hidden />
+        </button>
+      )}
+    </div>
+  );
+}
+
 // The deal saves as it's picked, with Undo: no Save to press. Lost waits for its reason.
 function Overview({ lead, onSaved, onEdit, onNote }) {
   const [losing, setLosing] = useState(false); // Lost picked, its reason not yet given
@@ -261,7 +323,7 @@ function Overview({ lead, onSaved, onEdit, onNote }) {
   useEffect(() => {
     run(supabase.from("admin_users").select("id, name").eq("active", true).order("name")).then(setUsers, (e) => setError(e.message));
   }, []);
-  const update = (patch) => run(supabase.from("leads").update(patch).eq("id", lead.id).select().single());
+  const update = (patch) => run(supabase.from("leads").update(patch).eq("id", lead.id).select(LEAD).single());
 
   async function change(patch, said) {
     const before = Object.fromEntries(Object.keys(patch).map((k) => [k, lead[k] ?? null])); // only what this change touched
@@ -305,7 +367,7 @@ function Overview({ lead, onSaved, onEdit, onNote }) {
     ["Building", lead.buildings, "teal"],
     ["Near", lead.near ? [`within ${lead.near_km < 1 ? `${lead.near_km * 1000} m` : `${lead.near_km} km`} of ${lead.near}`] : [], "sky"],
     ["Furnishing", lead.furnishings, "emerald"],
-    ["Budget", lead.budget_max ? [`up to ${peso(lead.budget_max)}${lead.looking_to?.includes("Rent") ? "/mo" : ""}`] : lead.budget ? [lead.budget] : [], "gold"],
+    ["Budget", lead.budget_max || lead.budget_min ? [`${lead.budget_min && lead.budget_max ? `${peso(lead.budget_min)} to ${peso(lead.budget_max)}` : lead.budget_max ? `up to ${peso(lead.budget_max)}` : `from ${peso(lead.budget_min)}`}${lead.looking_to?.includes("Rent") ? "/mo" : ""}`] : lead.budget ? [lead.budget] : [], "gold"],
     ["Needed by", lead.needed_by ? [new Date(`${lead.needed_by}T00:00`).toLocaleDateString("en-PH", { month: "long", day: "numeric", year: "numeric" })] : [], "burgundy"],
   ];
   const site = [
@@ -384,6 +446,14 @@ function Overview({ lead, onSaved, onEdit, onNote }) {
             {Object.entries(STAGES).map(([k, s]) => <option key={k} value={k}>{s}</option>)}
           </Select>
         </Field>
+        {/* reserved (or closed): which unit, linked to its Inventory card */}
+        {(["reserved", "closed"].includes(lead.stage) || lead.inventory_id) && (
+          // not a <label> (Field): it holds a link and buttons, and a label would press the first one
+          <div className="text-sm" role="group" aria-labelledby="reserved-unit">
+            <span id="reserved-unit" className="label mb-1.5 block text-ink">{lead.stage === "closed" ? "Unit" : "Reserved unit"}</span>
+            <ReservedUnit key={lead.inventory_id ?? "none"} lead={lead} change={change} busy={busy} />
+          </div>
+        )}
         {(losing || lead.stage === "lost") && (
           <Field label="Why it was lost">
             {losing ? (
