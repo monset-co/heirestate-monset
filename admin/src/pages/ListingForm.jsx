@@ -21,6 +21,19 @@ export async function publish(listing) {
   return run(supabase.from("listings").update(l).eq("id", listing.id).select().single());
 }
 
+// Featured on the sites (or not): it comes first on the home page and /listings, marked, while it's
+// public. Offers Undo, which only takes back this change if nobody has changed it since.
+export async function feature(listing, on, onSaved) {
+  const set = (v, from) => run(supabase.from("listings").update({ featured: v }).eq("id", listing.id).eq("featured", from).select().maybeSingle());
+  const row = await set(on, !on);
+  if (!row) throw new Error("Someone changed it just now. Reload to see it.");
+  onSaved(row);
+  const live = row.published && row.status !== "hidden";
+  toast(on ? (live ? `${row.title} is featured. First on the sites within a minute.` : `${row.title} is featured. It shows once it's published.`) : `${row.title} is no longer featured`, {
+    action: { label: "Undo", run: () => set(!on, on).then((r) => (r ? onSaved(r) : toast("Someone changed it since: it stays as they left it")), (e) => toast(e.message, { error: true })) },
+  });
+}
+
 function Section({ title, children }) {
   return (
     <fieldset className={`${card} grid gap-4 p-5 sm:grid-cols-2`}>

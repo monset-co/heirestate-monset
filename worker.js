@@ -5,7 +5,7 @@
 // which build.js checks lists every project); everything else is served straight from dist/all.
 import { sites as order } from "./src/projects.js";
 import { serve } from "./src/listings/serve.js";
-import { inquiry } from "./src/listings/inquiry.js";
+import { agents, inquiry } from "./src/listings/inquiry.js";
 
 // public/_headers only reaches the static files; what this Worker makes itself (listing pages,
 // photos, the sitemap, the form's answers, redirects) gets the same baseline here. A header the
@@ -37,6 +37,7 @@ function route(req, env, ctx) {
   const preview = url.hostname.endsWith("workers.dev");
   // the enquiry form on every site (src/listings/inquiry.js)
   if (url.pathname === "/api/inquiries") return inquiry(req, env, { url, site: order.includes(sub) ? sub : null });
+  if (url.pathname === "/api/agents") return agents(req, env, { url });
   // the listings, drawn from the admin's database on every host (src/listings/serve.js)
   if (/^\/(listings(\/|$)|photos\/|sitemap\.xml$|api\/listings$)/.test(url.pathname))
     return serve(req, env, ctx, { url, site: order.includes(sub) ? sub : null, apex, preview });

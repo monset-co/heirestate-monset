@@ -312,6 +312,8 @@ function Overview({ lead, onSaved, onEdit, onNote }) {
     ["Asked about", lead.interest],
     ["Listing", lead.listing && <Link key="l" to={`/listings/${lead.listing.id}`} className="underline underline-offset-2">{lead.listing.title}</Link>],
     ["Preferred viewing", lead.viewing_time],
+    // from the website's form: an agent they asked for (the lead was given to them) or who sent them
+    ["Referred by or asked for", lead.referred_by],
   ].filter(([, v]) => v);
   return (
     <>

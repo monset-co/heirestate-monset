@@ -20,6 +20,8 @@ export function validate(b) {
     budget: text(b.budget, 80) || null,
     viewing_time: (b.intent === "viewing" && text(b.date, 40)) || null,
     message: text(b.message, 2000) || null,
+    // who referred them, or the agent they'd like: one line, as typed or picked (admin's Worker matches it)
+    referred_by: text(b.agent, 100).replace(/[\r\n\t]+/g, " ") || null,
   };
   if (lead.name.length < 2) return { error: "Enter your full name" };
   if (lead.mobile.replace(/\D/g, "").length < 10) return { error: "Enter a mobile number with at least 10 digits" };
@@ -30,6 +32,25 @@ export function validate(b) {
 }
 
 const answer = (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+
+// GET /api/agents: the agents' names the form suggests, from the admin's Worker (names only, never an
+// email). Kept five minutes at the edge; if the admin can't answer, the box still takes any name.
+export async function agents(req, env, { url }) {
+  if (req.method !== "GET") return answer({ error: "Not found" }, 404);
+  const key = `${url.origin}/api/agents`;
+  const hit = await caches.default.match(key);
+  if (hit) return hit;
+  let names = [];
+  try {
+    names = env.ADMIN ? await env.ADMIN.agents() : [];
+  } catch (e) {
+    console.error("agents", e);
+    return Response.json([], { headers: { "Cache-Control": "no-store" } });
+  }
+  const res = Response.json(names, { headers: { "Cache-Control": "public, max-age=300" } });
+  await caches.default.put(key, res.clone());
+  return res;
+}
 
 export async function inquiry(req, env, { url, site }) {
   if (req.method !== "POST") return answer({ error: "Not found" }, 404);

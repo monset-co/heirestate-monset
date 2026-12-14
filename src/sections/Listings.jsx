@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 const GUTTER = "px-[clamp(16px,4vw,64px)]";
 
-// The newest published listings, live from /api/listings (src/listings/serve.js), each card the
+// The team's featured listings, then the newest, live from /api/listings (src/listings/serve.js), each card the
 // picture Mons designed for it once approved, or its first photo. Nothing shows until there's
 // something to show, so the page never waits on it or shows an empty shelf.
 export default function Listings() {
@@ -20,7 +20,7 @@ export default function Listings() {
         <div>
           <p className="font-inscription text-[0.78rem] tracking-[0.3em] text-gold-ink uppercase">On the market</p>
           <h2 id="listings-title" className="font-display mt-3 text-[clamp(2.2rem,5vw,4rem)] leading-[0.95] tracking-[-0.02em] text-ink">
-            Latest listings
+            {list[0].featured ? "Featured listings" : "Latest listings"}
           </h2>
         </div>
         <a href="/listings" className="text-ink underline-offset-4 hover:underline">
@@ -38,8 +38,10 @@ export default function Listings() {
               </div>
               <div className="mt-3 flex items-start justify-between gap-3">
                 <h3 className="font-display text-[1.3rem] leading-tight text-ink">{l.title}</h3>
-                {l.status === "reserved" && (
+                {l.status === "reserved" ? (
                   <span className="font-inscription rounded-full bg-burgundy px-2.5 py-0.5 text-[0.7rem] tracking-[0.14em] text-paper uppercase">Reserved</span>
+                ) : (
+                  l.featured && <span className="shrink-0 rounded-full bg-gold px-2.5 py-0.5 font-inscription text-[0.7rem] tracking-[0.14em] text-ink uppercase">Featured</span>
                 )}
               </div>
               {l.location && <p className="mt-1 text-[0.9rem]">{l.location}</p>}

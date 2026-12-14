@@ -1,11 +1,11 @@
-import { ChevronLeft, ExternalLink } from "lucide-react";
+import { ChevronLeft, ExternalLink, Star } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
 import { Badge, ErrorNote, ShareButton, Tabs, btn, btnGhost } from "../ui";
 import { TYPES, price } from "../../../src/listings/types.js";
 import { projects } from "../../../src/projects.js";
-import ListingForm, { publish } from "./ListingForm";
+import ListingForm, { feature, publish } from "./ListingForm";
 import PhotosTab from "./PhotosTab";
 import PropertyFiles from "./PropertyFiles";
 import Activity from "./Activity";
@@ -23,6 +23,7 @@ export default function ListingDetail() {
   const [params, setParams] = useSearchParams();
   const [l, setL] = useState(null);
   const [publishing, setPublishing] = useState(false);
+  const [starring, setStarring] = useState(false);
   const [error, setError] = useState("");
   const tab = TABS.includes(params.get("tab")) ? params.get("tab") : "Details";
   // the listing on screen now: a late save or card for one we've left isn't shown here
@@ -102,6 +103,23 @@ export default function ListingDetail() {
                 {publishing ? "Publishing…" : "Publish"}
               </button>
             )}
+            <button
+              type="button"
+              className={`${btnGhost} ${l.featured ? "border-gold bg-gold/15 text-gold-ink" : ""}`}
+              aria-pressed={!!l.featured}
+              disabled={starring}
+              onClick={async () => {
+                setStarring(true);
+                try {
+                  await feature(l, !l.featured, (row) => mine(row) && setL(row));
+                } catch (e) {
+                  toast(e.message, { error: true });
+                }
+                setStarring(false);
+              }}
+            >
+              <Star className={`size-4 ${l.featured ? "fill-gold text-gold" : ""}`} aria-hidden /> {l.featured ? "Featured" : "Feature on the sites"}
+            </button>
             {live && (
               <a href={url} target="_blank" rel="noopener" className={btnGhost}>
                 View on the site <ExternalLink className="size-3.5" aria-hidden />

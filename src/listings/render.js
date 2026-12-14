@@ -42,10 +42,13 @@ function foot(home) {
 </footer>`;
 }
 
+// reserved or sold says so; otherwise a featured one (the team's pick, public_listings) is marked
 const badge = (l) =>
   l.status === "reserved" || l.status === "sold"
     ? `<span class="rounded-full bg-burgundy px-2.5 py-0.5 font-inscription text-[0.7rem] tracking-[0.14em] text-paper uppercase">${STATUSES[l.status]}</span>`
-    : "";
+    : l.featured
+      ? `<span class="shrink-0 rounded-full bg-gold px-2.5 py-0.5 font-inscription text-[0.7rem] tracking-[0.14em] text-ink uppercase">Featured</span>`
+      : "";
 
 // one card in a carousel; href is the listing's one address (a project's units live on its own site)
 function card(l, href, photo) {

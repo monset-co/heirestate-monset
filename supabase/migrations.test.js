@@ -66,6 +66,7 @@ assert.equal((await stranger("select count(*)::int n from admin_users"))[0].n, 0
 await fails(() => stranger("insert into listings (slug, title, type) values ('x', 'X', 'lot')"), /row-level security/);
 await fails(() => admin("update admin_users set active = false"), /own account/);
 await admin("insert into admin_users (email, name) values ('agent@example.com', 'An Agent')");
+assert.equal((await admin("select on_website from admin_users where email = 'agent@example.com'"))[0].on_website, true, "a new account is offered on the website");
 await fails(() => admin("insert into admin_users (email, name) values ('Upper@Example.com', 'Bad')"), /check constraint/);
 
 // listings: drafts, then the rules for publishing
@@ -96,6 +97,12 @@ const all = await anon("select slug, cover from public_listings()");
 assert.deepEqual(all.map((l) => l.slug).sort(), ["corner-lot", "wave-12f"]);
 assert.equal(all.find((l) => l.slug === "corner-lot").cover, `${id}/a.webp`);
 assert.deepEqual((await anon("select slug from public_listings('wave')")).map((l) => l.slug), ["wave-12f"]);
+// featured ones come first, marked; a featured draft or hidden one still isn't shown
+await admin("update listings set featured = true where slug in ('wave-12f', 'draft', 'wave-hidden')");
+await admin("update listings set published_at = now() - interval '1 day' where slug = 'wave-12f'");
+const ranked = await anon("select slug, featured from public_listings()");
+assert.deepEqual(ranked.map((l) => [l.slug, l.featured]), [["wave-12f", true], ["corner-lot", false]], "featured first, even when older");
+await admin("update listings set featured = false");
 const one = (await anon("select public_listing('corner-lot') j"))[0].j;
 assert.equal(one.broker.prc, "0001234");
 assert.equal(one.photos[0].key, `${id}/a.webp`);
@@ -157,6 +164,8 @@ await admin("update leads set stage = 'searching' where id = $1", [lead]);
 assert.equal((await admin("select reserved_at from leads where id = $1", [lead]))[0].reserved_at, null, "searching stops the clock");
 // a lead that started on WhatsApp: no email, no website consent
 await admin("insert into leads (source_site, name, mobile) values ('whatsapp', 'Ana', '+639181112222')");
+// from the website's form: who referred them, or the agent they asked for, kept short
+await fails(() => admin("insert into leads (source_site, name, mobile, referred_by) values ('main', 'Long', '+639181112223', repeat('x', 101))"), /check constraint/);
 await admin("insert into reminders (lead_id, due_at, body) values ($1, now(), 'Call Juan back')", [lead]);
 await admin("update leads set stage = 'contacted' where id = $1", [lead]);
 assert.ok((await admin("select count(*)::int n from activity where lead_id = $1", [lead]))[0].n >= 4);

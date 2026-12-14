@@ -14,6 +14,7 @@
 //   scheduled (every 15 minutes)       reads new Library files for search; emails reminders that have come due; pushes bookings' reminders;
 //                                      Mons's own reminders and suggestions (nudges.js)
 //   PublicApi.inquiry()                saves an inquiry from the public sites and alerts its agent
+//   PublicApi.agents()                 the agents' names the enquiry form offers (on_website)
 // Secrets: SUPABASE_SECRET_KEY, RESEND_API_KEY, CF_API_TOKEN, WA_TOKEN, WA_APP_SECRET, WA_VERIFY_TOKEN, GOOGLE_CLIENT_SECRET, VAPID_PRIVATE_KEY, GEMINI_API_KEY, CF_AIG_TOKEN (wrangler secret put). The rest is in
 // wrangler.admin.jsonc's vars.
 import { WorkerEntrypoint } from "cloudflare:workers";
@@ -195,10 +196,20 @@ async function pushTask(req, env, me) {
 // What the public Worker (wrangler.jsonc's ADMIN binding) may ask of this one: save one inquiry it
 // has already checked (Turnstile, rate limit, fields) and alert the agent.
 export class PublicApi extends WorkerEntrypoint {
+  // the agents the enquiry form offers by name (admin_users.on_website): names only
+  async agents() {
+    return (await db(this.env).get("admin_users?select=name&active=eq.true&on_website=eq.true&order=name")).map((a) => a.name);
+  }
+
   async inquiry(lead, listingSlug) {
     const env = this.env;
-    const [listing] = listingSlug ? await db(env).get(`listings?select=id,title&slug=eq.${q(listingSlug)}&published=eq.true`) : [];
-    const [row] = await db(env).insert("leads", { ...lead, listing_id: listing?.id ?? null, consent_at: new Date().toISOString() });
+    const [[listing], offered] = await Promise.all([
+      listingSlug ? db(env).get(`listings?select=id,title&slug=eq.${q(listingSlug)}&published=eq.true`) : [],
+      lead.referred_by ? db(env).get("admin_users?select=id,name&active=eq.true&on_website=eq.true") : [],
+    ]);
+    // the agent they asked for, by name: the lead is theirs, before the listing's or the default agent
+    const asked = offered.find((a) => a.name.trim().toLowerCase() === lead.referred_by.trim().toLowerCase());
+    const [row] = await db(env).insert("leads", { ...lead, listing_id: listing?.id ?? null, consent_at: new Date().toISOString(), ...(asked && { agent_id: asked.id }) });
     // the alert is sent after the visitor has their answer; a failed email never loses the lead
     this.ctx.waitUntil(
       (async () => {
@@ -217,6 +228,7 @@ export class PublicApi extends WorkerEntrypoint {
             `Email: ${lead.email}`,
             lead.budget && `Budget: ${lead.budget}`,
             lead.viewing_time && `Preferred viewing: ${lead.viewing_time}`,
+            lead.referred_by && `${asked ? "Asked for" : "Referred by"}: ${lead.referred_by}`,
             lead.message && `\n${lead.message}`,
             "",
             `Open it in the admin: ${env.ADMIN_URL}/leads/${row.id}`,

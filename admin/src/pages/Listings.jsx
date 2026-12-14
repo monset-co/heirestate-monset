@@ -1,4 +1,4 @@
-import { ChevronRight, Plus, Search } from "lucide-react";
+import { ChevronRight, Plus, Search, Star } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { supabase, run, PHOTOS } from "../supabase";
@@ -6,6 +6,7 @@ import { Live, LiveTr, SkeletonRows, toast } from "../motion";
 import { Badge, Empty, ErrorNote, Field, Modal, PageHeader, btn, card, input, th, Select, resign } from "../ui";
 import { STATUSES, TYPES, price } from "../../../src/listings/types.js";
 import { shape, check } from "../../../src/listings/rules.js";
+import { feature } from "./ListingForm";
 import { order, projects } from "../../../src/projects.js";
 
 const covers = new Map(); // storage key → { url, until }
@@ -40,7 +41,7 @@ export default function Listings() {
       (list ?? []).filter(
         (l) =>
           (!q.type || l.type === q.type) &&
-          (!q.status || l.status === q.status || (q.status === "draft" && !l.published)) &&
+          (!q.status || l.status === q.status || (q.status === "draft" && !l.published) || (q.status === "featured" && l.featured)) &&
           (!q.text || `${l.title} ${l.location ?? ""} ${l.slug}`.toLowerCase().includes(q.text.trim().toLowerCase()))
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -72,9 +73,25 @@ export default function Listings() {
     }
   }
 
+  // the star: featured first on the sites. Shown at once; put back if it doesn't save
+  const [starring, setStarring] = useState(() => new Set());
+  async function star(l) {
+    if (starring.has(l.id)) return;
+    setStarring((s) => new Set(s).add(l.id));
+    const keep = (row) => setList((ls) => ls.map((x) => (x.id === row.id ? { ...x, featured: row.featured } : x)));
+    keep({ id: l.id, featured: !l.featured });
+    try {
+      await feature(l, !l.featured, keep);
+    } catch (e) {
+      keep(l);
+      toast(e.message, { error: true });
+    }
+    setStarring((s) => new Set([...s].filter((x) => x !== l.id)));
+  }
+
   return (
     <>
-      <PageHeader title="Listings" sub="Only published listings appear on the sites, and never while hidden. Changes are live within a minute.">
+      <PageHeader title="Listings" sub="Only published listings appear on the sites, and never while hidden. Starred ones come first there. Changes are live within a minute.">
         <button className={btn} onClick={() => setAdding(true)}>
           <Plus className="size-4" aria-hidden />
           Add listing
@@ -96,6 +113,7 @@ export default function Listings() {
         <Select aria-label="Filter by status" value={q.status} onChange={set("status")} className={`${input} sm:w-44`}>
           <option value="">Every status</option>
           <option value="draft">Not published</option>
+          <option value="featured">Featured</option>
           {Object.entries(STATUSES).map(([k, s]) => (
             <option key={k} value={k}>{s}</option>
           ))}
@@ -125,7 +143,7 @@ export default function Listings() {
               <Live>
                 {shown.map((l, i) => (
                   // the whole row opens the listing; the title stays a real link for keyboard and new tabs
-                  <LiveTr key={l.id} i={i} onClick={(e) => !e.target.closest("a, select") && navigate(`/listings/${l.id}`)} className="group cursor-pointer transition-colors hover:bg-bg active:bg-sunken">
+                  <LiveTr key={l.id} i={i} onClick={(e) => !e.target.closest("a, select, button") && navigate(`/listings/${l.id}`)} className="group cursor-pointer transition-colors hover:bg-bg active:bg-sunken">
                     {/* w-full max-w-0: the cell takes the spare width but lets long titles truncate */}
                     <td className="w-full max-w-0 px-4 py-3">
                       <div className="flex items-center gap-3">
@@ -146,6 +164,17 @@ export default function Listings() {
                     </td>
                     <td className="px-4 py-3">
                       <span className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => star(l)}
+                          disabled={starring.has(l.id)}
+                          aria-pressed={!!l.featured}
+                          aria-label={l.featured ? `${l.title} is featured on the sites. Unfeature it` : `Feature ${l.title} on the sites`}
+                          title={l.featured ? "Featured: first on the sites" : "Feature on the sites"}
+                          className="press grid size-9 shrink-0 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg disabled:opacity-60"
+                        >
+                          <Star className={`size-4 transition-transform duration-200 ${l.featured ? "scale-110 fill-gold text-gold" : ""}`} aria-hidden />
+                        </button>
                         {/* its status changed here, without opening it */}
                         <select
                           value={l.status}

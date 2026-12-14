@@ -121,6 +121,7 @@ const SECTIONS = [
     title: "Listings, commissions and the rest",
     body: [
       "Listings are what the sites show. A listing needs its DHSUD License to Sell number, and the owner's authority on file, before it can be published.",
+      "Star a listing (on the list, or Feature on the sites on its page) to feature it: it comes first on the home page and the listings pages, marked Featured, while it is published.",
       "Commissions keep the sales log and each commission release. The Annex B report is built from it.",
       "Activity is the history of every change: who did what, and when.",
       "Install the admin as an app from Settings. It then opens like any app on your phone or computer.",

@@ -82,7 +82,8 @@ export async function serve(req, env, ctx, { url, site, apex, preview }) {
       headers: { "Content-Type": photo.type, "Cache-Control": "public, max-age=604800", "X-Content-Type-Options": "nosniff" },
     });
   } else if (path === "/api/listings") {
-    // the newest listings for the home page's carousel (src/sections/Listings.jsx), sold ones left out
+    // the home page's carousel (src/sections/Listings.jsx): featured first, then the newest
+    // (public_listings orders them), sold ones left out
     const all = (await db.listings(site)).filter((l) => l.status !== "sold").slice(0, 12);
     res = Response.json(
       all.map((l) => ({
@@ -90,6 +91,7 @@ export async function serve(req, env, ctx, { url, site, apex, preview }) {
         location: l.location,
         price: price(l),
         status: l.status,
+        featured: !!l.featured,
         href: at(home(l), `/listings/${l.slug}`),
         image: (l.card ?? l.cover) && `/photos/${l.card ?? l.cover}`, // this host's own: every host serves /photos/, and the CSP takes only self
       })),

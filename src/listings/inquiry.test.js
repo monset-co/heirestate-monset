@@ -9,7 +9,7 @@ test("a complete form becomes a lead", () => {
   const { lead, listing, error } = validate(good);
   assert.equal(error, undefined);
   assert.equal(listing, "wave-12f");
-  assert.deepEqual(lead, { name: "Juan Dela Cruz", mobile: "+63 917 123 4567", email: "juan@example.com", interest: "Book a viewing: Studio", budget: null, viewing_time: "2026-12-01", message: null });
+  assert.deepEqual(lead, { name: "Juan Dela Cruz", mobile: "+63 917 123 4567", email: "juan@example.com", interest: "Book a viewing: Studio", budget: null, viewing_time: "2026-12-01", message: null, referred_by: null });
 });
 
 test("a viewing date only for viewings; unknown fields are dropped", () => {
@@ -17,6 +17,13 @@ test("a viewing date only for viewings; unknown fields are dropped", () => {
   assert.equal(lead.viewing_time, null);
   assert.equal(lead.interest, "Price list: Studio");
   assert.ok(!("tin" in lead) && !("id_number" in lead));
+});
+
+test("who referred them, or the agent they'd like: one line, kept short", () => {
+  assert.equal(validate({ ...good, agent: "  Maria Santos " }).lead.referred_by, "Maria Santos");
+  assert.equal(validate({ ...good, agent: "Ana\nBcc: x@y.z" }).lead.referred_by, "Ana Bcc: x@y.z");
+  assert.equal(validate({ ...good, agent: "x".repeat(300) }).lead.referred_by.length, 100);
+  assert.equal(validate({ ...good, agent: 42 }).lead.referred_by, null);
 });
 
 test("what it refuses", () => {

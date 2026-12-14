@@ -86,6 +86,7 @@ function mailto(f, { agent, name, units, pick }) {
     `Mobile: ${f.phone.trim()}`,
     `Email: ${f.email.trim()}`,
     f.budget ? `Budget: ${f.budget}` : "",
+    f.agent.trim() ? `Referred by or agent: ${f.agent.trim()}` : "",
     f.message.trim() ? `\n${f.message.trim()}` : "",
     "",
     "I agree to my details being used to respond to this enquiry, in line with the Data Privacy Act of 2012.",
@@ -101,7 +102,15 @@ function mailto(f, { agent, name, units, pick }) {
 // units are the choices in the second field and pick its name: a project's unit types on its own
 // site, the projects themselves on the collection.
 export default function Enquiry({ agent, name, units = [], pick = "Unit type", developer, ask, motif }) {
-  const [f, setF] = useState({ intent: "viewing", unit: "", date: "", budget: "", name: "", phone: "", email: "", message: "", consent: false });
+  const [f, setF] = useState({ intent: "viewing", unit: "", date: "", budget: "", name: "", phone: "", email: "", agent: "", message: "", consent: false });
+  // the agents' names the "referred by" box suggests (/api/agents); any other name can still be typed
+  const [agents, setAgents] = useState([]);
+  useEffect(() => {
+    fetch("/api/agents")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((l) => Array.isArray(l) && setAgents(l.filter((n) => typeof n === "string")))
+      .catch(() => {});
+  }, []);
   const [failed, setFailed] = useState(""); // the server couldn't take it: say so, and offer the mail app
   const [mailed, setMailed] = useState(!TURNSTILE); // how it went: through the mail app, or to the CRM
   const human = useRef(null);
@@ -377,6 +386,26 @@ export default function Enquiry({ agent, name, units = [], pick = "Unit type", d
                       className={`${field} ${border("email")}`}
                     />
                     {error("email")}
+                  </label>
+                  <label className="block sm:col-span-2">
+                    <span>
+                      Referred by, or an agent you'd like <span className="text-ink/55">(optional)</span>
+                    </span>
+                    <input
+                      name="agent"
+                      list="enquiry-agents"
+                      autoComplete="off"
+                      maxLength={100}
+                      value={f.agent}
+                      onChange={set("agent")}
+                      placeholder={agents.length ? "Pick an agent, or type who referred you" : "Who referred you, or the agent you'd like"}
+                      className={`${field} border-ink/20`}
+                    />
+                    <datalist id="enquiry-agents">
+                      {agents.map((n) => (
+                        <option key={n} value={n} />
+                      ))}
+                    </datalist>
                   </label>
                   <label className="block sm:col-span-2">
                     <span>
