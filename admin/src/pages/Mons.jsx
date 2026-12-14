@@ -4,8 +4,8 @@
 // also the panel on every desktop page (MonsPanel, in Shell.jsx), which tells her the page. Files can be
 // dropped, pasted or attached (screenshots, flyers, PDF price lists): they go to the mons-uploads
 // bucket and the Worker hands them to her with the message.
-import { Check, Copy, Download, FileText, Mic, Paperclip, Send, Sparkles, Undo2, X } from "lucide-react";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, Copy, Download, ExternalLink, FileText, Mic, Paperclip, Pencil, Send, Sparkles, Square, Undo2, X } from "lucide-react";
+import { Fragment, Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
 import { api } from "../api";
@@ -16,6 +16,8 @@ import { when } from "../crm";
 import MonsUsage from "../MonsUsage";
 import { Viewer, kindOf } from "./FilesTab";
 import { DesignView, isDesign } from "../Design";
+// a property's card, opened from her reply: loaded on first open, since the chat rides on every page
+const PropertyView = lazy(() => import("./Inventory").then((m) => ({ default: m.PropertyView })));
 
 // what she can read, as the mons-uploads bucket and the Worker allow (admin/worker/mons.js FILE_TYPES)
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -146,15 +148,34 @@ const OURS = "https:\\/\\/(?:[a-z0-9-]+\\.)?heirestates\\.com(?![\\w-]|\\.[\\w-]
 const PARTS = new RegExp(`(\\[[^\\]]+\\]\\(\\/(?![/\\\\])[^)\\s]*\\)|\\[[^\\]]+\\]\\(${OURS}\\)|${OURS}|\\*\\*[^*]+\\*\\*)`, "g");
 const SITE_LINK = new RegExp(`^(?:\\[([^\\]]+)\\]\\((${OURS})\\)|(${OURS}))$`);
 const linkCss = "font-medium underline decoration-gold/60 underline-offset-2 hover:decoration-gold";
+// a link to an Inventory property (/inventory?open=12): opens its card here in the chat (the box in
+// MonsChat), with "See in inventory" to go there; without a chat around it, a plain link
+const Property = createContext(null);
+export const propertyOf = (to) => Number(String(to ?? "").match(/^\/inventory\?(?:[^#]*&)?open=(\d+)/)?.[1]) || null;
+function AdminLink({ to, className, children }) {
+  const openProperty = useContext(Property);
+  const id = propertyOf(to);
+  if (id && openProperty)
+    return (
+      <button type="button" onClick={() => openProperty(id)} className={`${className} text-left`}>
+        {children}
+      </button>
+    );
+  return (
+    <Link to={to} className={className}>
+      {children}
+    </Link>
+  );
+}
 function inline(text) {
   return text.split(PARTS).map((s, i) => {
     if (!s) return null;
     const link = s.match(/^\[([^\]]+)\]\((\/(?![/\\])[^)\s]*)\)$/);
     if (link)
       return (
-        <Link key={i} to={link[2].replace(/[.,;:!?]+$/, "")} className={linkCss}>
+        <AdminLink key={i} to={link[2].replace(/[.,;:!?]+$/, "")} className={linkCss}>
           {link[1]}
-        </Link>
+        </AdminLink>
       );
     const site = s.match(SITE_LINK);
     if (site) {
@@ -199,9 +220,9 @@ function Proposal({ p, onAnswer }) {
   return (
     <div className="mt-2 rounded-lg border border-line bg-bg/60 p-2.5 text-xs">
       <p className="font-medium text-fg">
-        <Link to={p.url} className="hover:underline">
+        <AdminLink to={p.url} className="hover:underline">
           {p.summary}
-        </Link>
+        </AdminLink>
       </p>
       {p.state === "pending" ? (
         <div className="mt-2 flex gap-2">
@@ -239,7 +260,7 @@ function Cost({ u, total }) {
 
 // While she works: three bouncing dots and a line that moves on every couple of seconds
 const THINKING = ["Mons is thinking", "Looking it up", "Checking the records", "Putting it together"];
-function Typing() {
+function Typing({ stopping }) {
   const [i, setI] = useState(0);
   useEffect(() => {
     const t = setInterval(() => setI((n) => Math.min(n + 1, THINKING.length - 1)), 2500);
@@ -252,8 +273,8 @@ function Typing() {
           <span key={d} className="size-1.5 rounded-full bg-gold motion-safe:animate-bounce" style={{ animationDelay: `${d}ms` }} />
         ))}
       </span>
-      <span key={i} className="motion-safe:animate-[fade-in_300ms_ease-out]">
-        {THINKING[i]}…
+      <span key={stopping ? "stop" : i} className="motion-safe:animate-[fade-in_300ms_ease-out]">
+        {stopping ? "Stopping after this step" : THINKING[i]}…
       </span>
     </p>
   );
@@ -275,6 +296,10 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   const [preview, setPreview] = useState(null); // a Word draft being looked at
   const [design, setDesign] = useState(null); // a graphic she laid out, being looked at
   const [viewing, setViewing] = useState(null); // { file, url }: a PDF, photo or CSV being looked at
+  const [property, setProperty] = useState(null); // an Inventory property opened from her reply
+  const [stopping, setStopping] = useState(false);
+  const box = useRef(null); // the message box, focused to edit a message back into it
+  const runId = useRef(null); // the question she's working on, so Stop names that one and no other
   const end = useRef(null);
   const picker = useRef(null);
   const rec = useRef(null); // the dictation running, if any
@@ -354,6 +379,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
     if ((!body && !sending.length) || busy) return;
     rec.current?.abort(); // a late result would refill the box after it's cleared
     setBusy(true);
+    setStopping(false);
     setError("");
     setText("");
     setFiles([]);
@@ -367,17 +393,60 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
           return { path, name: f.name, type: typeOf(f), size: f.size };
         })
       );
-      const { messages } = await api("mons", { text: body, attachments, private: alone, page });
+      runId.current = crypto.randomUUID();
+      const { messages } = await api("mons", { text: body, attachments, private: alone, page, run: runId.current });
       setMsgs((l) => messages.reduce(merge, l ?? []));
+      // stopped: what they asked comes back into the box, to change and send again
+      if (messages.at(-1)?.usage?.stopped) setText((t) => t || body);
     } catch (err) {
       setError(err.message);
       setText(body);
       setFiles(sending);
     }
+    runId.current = null;
     setBusy(false);
+    setStopping(false);
   }
 
   sendNow.current = send;
+
+  // Stop: she ends before her next step (mons.js stop); what she already did stays, with its Undo
+  async function stop() {
+    if (stopping || !runId.current) return; // still uploading files: nothing has reached her yet
+    setStopping(true);
+    try {
+      await api("mons/stop", { run: runId.current });
+    } catch (err) {
+      setStopping(false);
+      setError(err.message);
+    }
+  }
+
+  // Edit: a message of yours back in the box, to change and send again
+  function edit(m) {
+    const draft = text;
+    setText(m.body);
+    // what was being typed isn't lost: Undo puts it back
+    if (draft.trim() && draft !== m.body) toast("Your draft was replaced", { action: { label: "Undo", run: () => setText(draft) } });
+    requestAnimationFrame(() => {
+      const t = box.current;
+      t?.focus();
+      t?.setSelectionRange(t.value.length, t.value.length);
+    });
+  }
+
+  // a property from her reply, in a box over the chat; the card loads in it
+  async function openProperty(id) {
+    setProperty({ id, loading: true });
+    try {
+      const row = await run(supabase.from("inventory").select("*").eq("id", id).maybeSingle());
+      if (!row) throw new Error(`Property #${id} isn't in the inventory any more (it may have been deleted).`);
+      setProperty((p) => (p?.id === id ? row : p));
+    } catch (e) {
+      setProperty((p) => (p?.id === id ? null : p)); // only this one's box: another may have opened since
+      setError(e.message);
+    }
+  }
 
   async function decide(id, index, ok) {
     setError("");
@@ -409,6 +478,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   }
 
   return (
+    <Property.Provider value={openProperty}>
     <section
       aria-label="Mons"
       onDragOver={(e) => {
@@ -428,6 +498,23 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
       {preview && <DocPreview file={preview} onClose={() => setPreview(null)} />}
       {design && <DesignView file={design} onClose={() => setDesign(null)} />}
       {viewing && <Viewer file={{ file_name: viewing.file.name }} url={viewing.url} onClose={() => setViewing(null)} />}
+      <Modal open={!!property} onClose={() => setProperty(null)} title={property?.type || "Property"} guard={false}>
+        {property &&
+          (property.loading ? (
+            <SkeletonRows n={4} />
+          ) : (
+            <>
+              <Suspense fallback={<SkeletonRows n={4} />}>
+                <PropertyView row={property} />
+              </Suspense>
+              <div className="mt-4 flex justify-end border-t border-line pt-3">
+                <Link to={`/inventory?open=${property.id}`} onClick={() => setProperty(null)} className={btn}>
+                  <ExternalLink className="size-4" aria-hidden /> See in inventory
+                </Link>
+              </div>
+            </>
+          ))}
+      </Modal>
       {drag && (
         <div className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-xl border-2 border-dashed border-gold bg-surface/90 text-sm text-fg" aria-hidden>
           <span className="flex items-center gap-2">
@@ -482,6 +569,17 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
                       <Copy className="size-3.5" aria-hidden /> Copy
                     </button>
                   )}
+                  {mine && m.body && !m.attachments?.length && (
+                    <button
+                      type="button"
+                      onClick={() => edit(m)}
+                      disabled={busy}
+                      className="press -mb-1 mt-1 inline-flex items-center gap-1 rounded px-1.5 py-1 pointer-coarse:px-3 pointer-coarse:py-3 text-xs text-cream/70 hover:bg-white/10 hover:text-cream disabled:opacity-50"
+                      aria-label="Edit this message and send it again"
+                    >
+                      <Pencil className="size-3.5" aria-hidden /> Edit
+                    </button>
+                  )}
                   {m.attachments?.length > 0 && (
                     <ul className="mt-1.5 space-y-1 text-xs" aria-label="Files">
                       {m.attachments.map((f) => (
@@ -516,9 +614,9 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
                               <s>{c.text}</s> · undone by {c.undone}
                             </span>
                           ) : (
-                            <Link to={c.url} className="min-w-0 flex-1 hover:underline">
+                            <AdminLink to={c.url} className="min-w-0 flex-1 hover:underline">
                               {c.text}
-                            </Link>
+                            </AdminLink>
                           )}
                           {c.undo?.length > 0 && !c.undone && (
                             <button type="button" onClick={() => undo(m.id, i)} disabled={undoing.has(`${m.id}:${i}`)} className="-my-1 shrink-0 rounded px-1.5 py-1 pointer-coarse:px-3 pointer-coarse:py-3 font-medium text-accent-ink hover:bg-sunken disabled:opacity-50" aria-label={`Undo: ${c.text}`}>
@@ -558,7 +656,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
         )}
         {busy && (
           <li className="flex justify-start">
-            <Typing />
+            <Typing stopping={stopping} />
           </li>
         )}
         <li ref={end} aria-hidden />
@@ -601,6 +699,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
           <label className="flex-1">
             <span className="sr-only">Message Mons</span>
             <textarea
+              ref={box}
               autoFocus={panel} // the panel opened to ask her something: type straight away
               rows={Math.min(6, text.split("\n").length)}
               maxLength={4000}
@@ -618,12 +717,19 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
               className={`${input} resize-none`}
             />
           </label>
-          <button className={btn} disabled={busy || (!text.trim() && !files.length)} aria-label="Send">
-            <Send className="size-4" aria-hidden />
-          </button>
+          {busy ? (
+            <button type="button" className={btnGhost} onClick={stop} disabled={stopping} aria-label={stopping ? "Stopping" : "Stop Mons"}>
+              <Square className="size-4 fill-current" aria-hidden />
+            </button>
+          ) : (
+            <button className={btn} disabled={!text.trim() && !files.length} aria-label="Send">
+              <Send className="size-4" aria-hidden />
+            </button>
+          )}
         </form>
       </div>
     </section>
+    </Property.Provider>
   );
 }
 

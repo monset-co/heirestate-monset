@@ -9,6 +9,7 @@
 //   /api/geo?q=…                       where a place is, from OpenStreetMap (for a property's pin)
 //   /api/push/key, /push/task          push notifications: the key to sign up with, a task given (push.js)
 //   /api/mons, /mons/confirm           a message to Mons, the assistant, and her answer; a change she proposed, confirmed (mons.js)
+//   /api/mons/stop                     Stop pressed: her answer ends before its next step (mons.js)
 //   /api/mons/undo, /mons/whatsapp     undo a change she made; a WhatsApp reply or chat summary drafted by her (mons.js)
 //   scheduled (every 15 minutes)       reads new Library files for search; emails reminders that have come due; pushes bookings' reminders;
 //                                      Mons's own reminders and suggestions (nudges.js)
@@ -302,6 +303,7 @@ export default {
       if (path === "push/task" && req.method === "POST") return await pushTask(req, env, me);
       if (path === "geo" && req.method === "GET") return await geo(url.searchParams.get("q"));
       if (path === "mons" && req.method === "POST") return await mons.chat(req, env, me, req.headers.get("Authorization").replace(/^Bearer /, ""));
+      if (path === "mons/stop" && req.method === "POST") return await mons.stop(req, env, me);
       if (path === "mons/confirm" && req.method === "POST") return await mons.confirm(req, env, me, req.headers.get("Authorization").replace(/^Bearer /, ""));
       if (path === "mons/undo" && req.method === "POST") return await mons.undo(req, env, me, req.headers.get("Authorization").replace(/^Bearer /, ""));
       if (path === "mons/whatsapp" && req.method === "POST") return await mons.whatsapp(req, env, me, req.headers.get("Authorization").replace(/^Bearer /, ""));

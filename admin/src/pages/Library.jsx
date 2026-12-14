@@ -16,7 +16,7 @@ export const BUCKET = "library";
 const MAX_MB = 1024;
 // a file with the property it's filed under, if any
 // (named, not *: a file's words, for search, can run to 300,000 characters)
-export const WITH_PROPERTY = "id, shelf, file_path, file_name, size, uploaded_by, created_at, tags, inventory_id, listing_id, inventory(id, type, building, location), listings(id, title)";
+export const WITH_PROPERTY = "id, shelf, file_path, file_name, size, uploaded_by, created_at, tags, inventory_id, listing_id, inventory(id, type, building, location, source, rph_code, fh_code), listings(id, title)";
 export const propertyOf = (f) =>
   f.inventory
     ? { key: `i${f.inventory.id}`, name: [f.inventory.type, f.inventory.building ?? f.inventory.location].filter(Boolean).join(", ") || `Property #${f.inventory.id}`, to: `/inventory?open=${f.inventory.id}` }
@@ -71,6 +71,12 @@ const SORTS = {
 };
 // a name as it's searched: "Price_List-2026.pdf" finds "price list 2026"
 const words = (s) => s.toLowerCase().replace(/[_\-.]+/g, " ");
+// everything a property is known by, for search and for picking it: its name, where it is, its
+// owner or broker, and its Rent.ph / Filipino Homes codes
+const propertyWords = (r) => [r.type, r.building, r.location, r.source, r.rph_code, r.fh_code].filter(Boolean).join(" ");
+// a property as the picker lists it: "Property #12 · 2BR Condo, Avida Riala · Lahug · Owner: Juan Cruz"
+const placeOf = (r) =>
+  [`Property #${r.id}`, [r.type, r.building ?? r.location].filter(Boolean).join(", "), r.building && r.location, r.source && `Owner: ${r.source}`, r.rph_code, r.fh_code].filter(Boolean).join(" · ");
 export const signed = async (f, secs = 300) => (await run(supabase.storage.from(BUCKET).createSignedUrl(f.file_path, secs))).signedUrl;
 
 /** Stores one file on a shelf, filed under a property if `link` says ({ inventory_id } or { listing_id }); the row comes back. */
@@ -101,10 +107,10 @@ export function FileIt({ file, onSaved }) {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     Promise.all([
-      run(supabase.from("inventory").select("id, type, building, location").order("updated_at", { ascending: false }).limit(3000)),
+      run(supabase.from("inventory").select("id, type, building, location, source, rph_code, fh_code").order("updated_at", { ascending: false }).limit(3000)),
       run(supabase.from("listings").select("id, title").order("updated_at", { ascending: false }).limit(1000)),
     ]).then(
-      ([inv, lis]) => setPlaces([...inv.map((r) => `Property #${r.id} · ${[r.type, r.building ?? r.location].filter(Boolean).join(", ")}`), ...lis.map((l) => `Listing #${l.id} · ${l.title}`)]),
+      ([inv, lis]) => setPlaces([...inv.map(placeOf), ...lis.map((l) => `Listing #${l.id} · ${l.title}`)]),
       (e) => setError(e.message)
     );
   }, []);
@@ -130,7 +136,7 @@ export function FileIt({ file, onSaved }) {
       <p className="truncate text-muted">{(file.batch ?? [file]).map((f) => f.file_name).join(", ")}</p>
       <label className="grid gap-1.5">
         <span className="label text-ink">Property or listing</span>
-        <input list="library-places" value={where} onChange={(e) => setWhere(e.target.value)} placeholder="Type a building, unit or listing…" className={input} />
+        <input list="library-places" value={where} onChange={(e) => setWhere(e.target.value)} placeholder="Type a building, unit, owner's name, code or listing…" className={input} />
         <datalist id="library-places">{places.map((x) => <option key={x} value={x} />)}</datalist>
       </label>
       {TAG_GROUPS.map(([group, ts]) => (
@@ -283,15 +289,20 @@ export default function Library({ shelf }) {
   const kinds = useMemo(() => KINDS.map(([k]) => [k, (files ?? []).filter((f) => kindName(f.file_name) === k).length]).filter(([, n]) => n), [files]);
   const people = useMemo(() => [...new Set((files ?? []).map((f) => f.uploaded_by).filter(Boolean))].sort(), [files]);
   const tagsHere = useMemo(() => [...new Set((files ?? []).flatMap((f) => f.tags ?? []))].sort(), [files]);
+  // a search finds a file by its name, kind, tags, who added it, and the property it's filed under
+  // (its building, area, owner's name and codes); what's inside comes from search_library. Built once
+  // per list, not on every keystroke.
+  const texts = useMemo(
+    () => new Map((files ?? []).map((f) => [f.id, words([f.file_name, kindName(f.file_name), ...(f.tags ?? []), f.uploaded_by ?? "", f.inventory ? propertyWords(f.inventory) : "", f.listings?.title ?? ""].join(" "))])),
+    [files]
+  );
   const shown = useMemo(() => {
     if (!files) return null;
     const want = words(typed).split(/\s+/).filter(Boolean);
-    // a search finds a file by its name, its tags or the property it's filed under
-    const text = (f) => words([f.file_name, ...(f.tags ?? []), propertyOf(f)?.name ?? ""].join(" "));
     return files
-      .filter((f) => (!kind || kindName(f.file_name) === kind) && (!by || f.uploaded_by === by) && (!tag || f.tags?.includes(tag)) && (want.every((w) => text(f).includes(w)) || inside?.has(f.id)))
+      .filter((f) => (!kind || kindName(f.file_name) === kind) && (!by || f.uploaded_by === by) && (!tag || f.tags?.includes(tag)) && (want.every((w) => texts.get(f.id).includes(w)) || inside?.has(f.id)))
       .sort(SORTS[sort][1]);
-  }, [files, typed, kind, by, tag, sort, inside]);
+  }, [files, texts, typed, kind, by, tag, sort, inside]);
   // grouped: a folder for each property with more than one file; the rest stay loose below
   const folders = useMemo(() => {
     if (!grouped || !shown) return [];
@@ -400,7 +411,7 @@ export default function Library({ shelf }) {
           <label className="relative min-w-0 flex-1 basis-56">
             <span className="sr-only">Search {s.title.toLowerCase()}</span>
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
-            <input type="search" placeholder="Search names and what's inside…" value={q} onChange={(e) => setParam("q", e.target.value)} className={`${input} pl-9`} />
+            <input type="search" placeholder="Search names, owners, properties, tags and what's inside…" value={q} onChange={(e) => setParam("q", e.target.value)} className={`${input} pl-9`} />
           </label>
           {people.length > 1 && (
             <Select aria-label="Added by" value={by} onChange={(e) => setParam("by", e.target.value)} className={`${input} w-auto min-w-40 flex-1 sm:flex-none`}>

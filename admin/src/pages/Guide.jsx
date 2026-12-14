@@ -32,7 +32,7 @@ const SECTIONS = [
       "Under the name: when you last spoke, the next step, and for reserved buyers how many papers are verified and how many days are left. Each one is a link to the tab that changes it.",
       "Hot, Warm and Cold sit beside the stage. Tap one to tag the lead, tap it again to clear it. Hot leads have their own quick list.",
       "Overview holds their details and the deal: the stage, the agent, and why it was lost.",
-      "Moving a lead to Reserved starts the papers clock. Moving it back to New, Contacted or Viewing stops it.",
+      "Moving a lead to Reserved starts the papers clock. Moving it back to New, Contacted, Looking / in search, Viewing or Negotiation stops it.",
       "\"Delete on request\" is for the Data Privacy Act. It removes the person with their notes, files, reminders, WhatsApp chat and history, and keeps only a line saying who deleted lead #n and when.",
     ],
   },

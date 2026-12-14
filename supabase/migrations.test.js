@@ -151,6 +151,10 @@ assert.ok(ov.last_contact_at, "a note and a stage change count as contact");
 assert.equal((await stranger("select count(*)::int n from lead_overview"))[0].n, 0, "the view keeps RLS");
 await admin("update leads set stage = 'viewing' where id = $1", [lead]);
 assert.equal((await admin("select reserved_at from leads where id = $1", [lead]))[0].reserved_at, null, "back a stage stops the clock");
+// Looking / in search: an open stage after Contacted; from Reserved it stops the clock too
+await admin("update leads set stage = 'reserved' where id = $1", [lead]);
+await admin("update leads set stage = 'searching' where id = $1", [lead]);
+assert.equal((await admin("select reserved_at from leads where id = $1", [lead]))[0].reserved_at, null, "searching stops the clock");
 // a lead that started on WhatsApp: no email, no website consent
 await admin("insert into leads (source_site, name, mobile) values ('whatsapp', 'Ana', '+639181112222')");
 await admin("insert into reminders (lead_id, due_at, body) values ($1, now(), 'Call Juan back')", [lead]);
@@ -290,6 +294,13 @@ await fails(() => agent("insert into push_subscriptions (endpoint, p256dh, auth)
 await admin("insert into library_files (shelf, file_path, file_name) values ('presentations', 'presentations/x-deck.pdf', 'deck.pdf')");
 await fails(() => admin("insert into library_files (shelf, file_path, file_name) values ('music', 'music/x.mp3', 'x.mp3')"), /check constraint/);
 assert.equal((await stranger("select count(*)::int n from library_files"))[0].n, 0);
+// search inside: by the start of words, every word needed, and odd input can't break it
+await admin("insert into library_files (shelf, file_path, file_name, content) values ('documents', 'documents/x-lease.pdf', 'lease.pdf', 'Lease for Avida Riala, owner Juan Dela Cruz, Pag-IBIG financing')");
+const found = async (q) => (await admin("select f.file_name from search_library($1) s join library_files f using (id)", [q])).map((r) => r.file_name);
+assert.deepEqual(await found("avid juan"), ["lease.pdf"], "the start of words is enough");
+assert.deepEqual(await found("pag-ib"), ["lease.pdf"]);
+assert.deepEqual(await found("avida maria"), [], "every word must be there");
+assert.deepEqual(await found("'):*&|!"), [], "punctuation only: nothing, no error");
 
 // the bell: each admin's own alerts only
 await db.exec("insert into notifications (email, title, url) values ('agent@example.com', 'A task for you', '/notes'), ('heirestates.fh@gmail.com', 'New inquiry', '/leads/1')");

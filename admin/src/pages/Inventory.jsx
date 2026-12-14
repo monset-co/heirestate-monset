@@ -51,6 +51,15 @@ const copy = (text) =>
     () => toast("Summary copied"),
     () => toast("Couldn't copy it. Select the text and copy it instead.", { error: true })
   );
+// a link as the sheet or a person wrote it: "www.rent.ph/…" or "rent.ph/…" opens as https://
+// (not as a page of the admin), and anything that isn't a web address (javascript:, mailto:, text)
+// isn't a link at all
+export function webUrl(u) {
+  const t = String(u ?? "").trim();
+  if (/^https?:\/\/[^\s/$.?#][^\s]*$/i.test(t)) return t;
+  if (/^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(\/\S*)?$/i.test(t)) return `https://${t}`;
+  return null;
+}
 const date = (d) => d && new Date(`${d}T00:00`).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" });
 
 export default function Inventory() {
@@ -70,14 +79,28 @@ export default function Inventory() {
   useEffect(() => {
     every(() => supabase.from("inventory").select("*").order("updated_at", { ascending: false }).order("id")).then((rows) => {
       setList(rows);
-      // from a lead's matches: open that property
-      const want = rows.find((r) => r.id === Number(params.get("open")));
-      if (want) show(want, params.has("edit"));
-      // used once: closing the card and reloading shouldn't open it again
-      if (params.has("open")) setParams((p) => (p.delete("open"), p.delete("edit"), p), { replace: true });
     }, (e) => setError(e.message));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ?open=12, from a lead's matches or a link in Mons: open that property. Watched, not read once,
+  // so a link followed while the Inventory is already open (the Mons panel beside it) still opens it.
+  const want = params.get("open");
+  useEffect(() => {
+    if (!list || !want) return;
+    const edit = params.has("edit");
+    const row = list.find((r) => r.id === Number(want));
+    if (row) show(row, edit);
+    // not in the list this page loaded: added since (Mons, from the panel), so fetched
+    else
+      run(supabase.from("inventory").select("*").eq("id", Number(want) || 0).maybeSingle()).then((r) => {
+        if (!r) return setError(`Property #${want} isn't in the inventory (it may have been deleted)`);
+        setList((l) => (l.some((x) => x.id === r.id) ? l : [r, ...l]));
+        show(r, edit);
+      }, (e) => setError(e.message));
+    // used once: closing the card and reloading shouldn't open it again
+    setParams((p) => (p.delete("open"), p.delete("edit"), p), { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, want]);
 
   // every building in the inventory, A to Z: the filter's choices and the form's suggestions
   const buildings = useMemo(() => [...new Set((list ?? []).map((r) => r.building).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [list]);
@@ -357,7 +380,9 @@ export function PropertyView({ row: r, onEdit, onStatus }) {
     [r.fb_posted_on ? `Facebook post · ${date(r.fb_posted_on)}` : "Facebook post", r.fb_post_url],
     [`Rent.ph${r.rph_code ? ` · ${r.rph_code}` : ""}`, r.rph_url],
     [`Filipino Homes${r.fh_code ? ` · ${r.fh_code}` : ""}`, r.fh_url],
-  ].filter(([, u]) => u);
+  ]
+    .map(([l, u]) => [l, webUrl(u)])
+    .filter(([, u]) => u);
   return (
     <div className="grid gap-5 text-sm">
       {r.id && (
@@ -526,8 +551,8 @@ function PropertyTable({ row: r }) {
                   {label}
                 </th>
                 <td className="px-3 py-2 break-words whitespace-pre-wrap text-fg">
-                  {/^https?:\/\//.test(String(v ?? "")) ? (
-                    <a href={v} target="_blank" rel="noopener noreferrer" className="underline decoration-gold/60 underline-offset-2">
+                  {/^https?:\/\//i.test(String(v ?? "")) && webUrl(v) ? (
+                    <a href={webUrl(v)} target="_blank" rel="noopener noreferrer" className="underline decoration-gold/60 underline-offset-2">
                       {v}
                     </a>
                   ) : v === "" || v == null ? (
@@ -571,6 +596,7 @@ function PropertyTable({ row: r }) {
 // Facebook post. The first of those is the card's link (the preview Messenger and Facebook show).
 // Never the owner, the codes or the papers.
 function shareOf(r, web) {
+  r = { ...r, rph_url: webUrl(r.rph_url), fh_url: webUrl(r.fh_url), fb_post_url: webUrl(r.fb_post_url) };
   const links = [
     web && `More photos and details: ${web}`,
     r.rph_url && `Rent.ph: ${r.rph_url}`,
@@ -774,8 +800,8 @@ function PropertyForm({ row, onSaved, onCancel, buildings = [], owners = [] }) {
     <Field label={label}>
       <span className="flex gap-2">
         <input type="url" value={f[k]} onChange={set(k)} placeholder="https://" className={input} />
-        {/^https?:\/\//.test(f[k]) && (
-          <a href={f[k]} target="_blank" rel="noopener noreferrer" className={btnGhost} aria-label={`Open ${label}`}>
+        {webUrl(f[k]) && (
+          <a href={webUrl(f[k])} target="_blank" rel="noopener noreferrer" className={btnGhost} aria-label={`Open ${label}`}>
             <ExternalLink className="size-4" aria-hidden />
           </a>
         )}

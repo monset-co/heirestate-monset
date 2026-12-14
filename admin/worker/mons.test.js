@@ -89,6 +89,20 @@ test("what read_document attaches reaches Gemini after the results, not inside t
   assert.deepEqual(turn.slice(1), [{ text: "[file]" }, pdf]);
 });
 
+test("Stop ends her before the next step, after the tools already run", async () => {
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "look", args: {} } }] }, finishReason: "STOP" }] }));
+  };
+  let looked = 0;
+  let pressed = false;
+  const run = { look: async () => (looked++, (pressed = true), { ok: true }) }; // Stop pressed while the tool runs
+  const usage = { tokens: 0 };
+  const reply = await answer({ GEMINI_API_KEY: "k", MONS_MODEL: "m" }, { system: "s", contents: [{ role: "user", parts: [{ text: "go" }] }], run, usage, stopped: async () => pressed });
+  assert.deepEqual([reply, usage.stopped, calls, looked], ["", true, 1, 1], "one step, its tool done, then stopped");
+});
+
 test("a deck reads as its slides' words, in slide order", async () => {
   const { pptxText } = await import("./library.js");
   const { zipSync, strToU8 } = await import("fflate");

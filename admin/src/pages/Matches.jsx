@@ -1,4 +1,5 @@
-// On a lead: the inventory that fits what they want (admin/src/match.js), best first. Each wish
+// On a lead: the inventory that fits what they want (admin/src/match.js), starred priorities first,
+// then the top of their budget down to the lowest (byBudget). Each wish
 // they named shows as a chip in its own colour when the property meets it, grey and struck through
 // when it doesn't, so a glance says why a property is on the list.
 import { Star } from "lucide-react";
@@ -7,7 +8,7 @@ import { supabase, run, every } from "../supabase";
 import { SkeletonRows, toast } from "../motion";
 import { Empty, ErrorNote, Modal, btnGhost, card } from "../ui";
 import { PropertyView } from "./Inventory";
-import { LOOKING_TO, fit, matches } from "../match";
+import { LOOKING_TO, byBudget, fit, matches } from "../match";
 import { peso } from "../crm";
 
 const TONES = {
@@ -66,7 +67,7 @@ export default function Matches({ lead, onSaved }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  const list = useMemo(() => rows && matches({ ...lead, priorities }, rows, 50, onlyPrio && priorities.length > 0), [rows, priorities, onlyPrio, lead]);
+  const list = useMemo(() => rows && byBudget(matches({ ...lead, priorities }, rows, 50, onlyPrio && priorities.length > 0)), [rows, priorities, onlyPrio, lead]);
   // a wish counts as asked when they named it; "Free in time" always applies
   const named = fit(lead, { status: [], type: "", location: "" }); // which wishes are null depends only on the lead
   const asked = CRITERIA.filter(([k]) => named[k] !== null);
@@ -161,7 +162,7 @@ export default function Matches({ lead, onSaved }) {
       </div>
       {list?.length > 6 && (
         <button type="button" className={`${btnGhost} mt-3`} onClick={() => setAll(!all)}>
-          {all ? "Show the best 6" : `Show all ${list.length}`}
+          {all ? "Show the first 6" : `Show all ${list.length}`}
         </button>
       )}
       <Modal open={!!open} onClose={() => setOpen(null)} title={open?.type || "Property"}>

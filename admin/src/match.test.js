@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fit, inArea, km, matches, tidyMobile, pesos } from "./match.js";
+import { byBudget, fit, inArea, km, matches, tidyMobile, pesos } from "./match.js";
 
 const p = (o) => ({ status: ["For Rent"], type: "", location: "", furnishing: null, price: null, available: true, available_from: null, ...o });
 
@@ -26,6 +26,12 @@ test("priorities come first, and can be the only ones", () => {
   assert.deepEqual(matches(lead, [cheapFar, pricyNear]).map((x) => x.p), [pricyNear, cheapFar], "where beats budget");
   assert.deepEqual(matches({ ...lead, priorities: [] }, [pricyNear, cheapFar]).map((x) => x.p), [cheapFar, pricyNear], "without it, budget counts the same");
   assert.deepEqual(matches(lead, [cheapFar, pricyNear], 12, true).map((x) => x.p), [pricyNear]);
+});
+
+test("on a lead, the top of the budget first and the lowest last", () => {
+  const lead = { looking_to: ["Rent"], budget_max: 50000 };
+  const low = p({ price: 15000 }), mid = p({ price: 30000 }), top = p({ price: 49000 }), over = p({ price: 80000 }), none = p({});
+  assert.deepEqual(byBudget(matches(lead, [low, over, none, top, mid])).map((x) => x.p), [top, mid, low, over, none]);
 });
 
 test("lots aren't houses and lots", () => {

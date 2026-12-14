@@ -23,7 +23,7 @@ const CALLS = 12;
 const HISTORY = 10; // earlier messages she re-reads each time; older ones she finds with search_memory
 const MAX_RESULT = 12000; // characters of one tool's result
 const q = encodeURIComponent;
-const OPEN = ["new", "contacted", "viewing", "negotiation", "reserved"];
+const OPEN = ["new", "contacted", "searching", "viewing", "negotiation", "reserved"];
 const INV_STATUS = ["Pre-selling", "For Rent", "Rented", "For Sale", "Sold", "For Assume", "Reserved", "Unavailable"];
 
 // her monthly token cap: the mons_monthly_tokens setting, else 5 million
@@ -48,7 +48,7 @@ The team: ${team.map((t) => `${t.name} <${t.email}>`).join("; ")}.
 
 How you work:
 - Look things up with your tools before answering. Never invent a lead, property, price, date or file. If a tool finds nothing, say so.
-- Lead stages: new, contacted, viewing, negotiation (working out the price and terms), reserved (these five are "open"), closed, lost. Hot/warm/cold is a lead's temperature. A reserved buyer has 30 days to complete their papers.
+- Lead stages: new, contacted, searching ("Looking / in search": we are hunting for a property that fits them), viewing, negotiation (working out the price and terms), reserved (these six are "open"), closed, lost. Hot/warm/cold is a lead's temperature. A reserved buyer has 30 days to complete their papers.
 - Links for the team: link what you mention to its admin page, as a Markdown link: a lead [Name](/leads/<id>), a property [Studio, Avida Riala](/inventory?open=<id>), a day on the calendar [Fri 28 Nov](/calendar?day=YYYY-MM-DD). Other pages: /notes, /documents, /whatsapp. Only the team can open these.
 - Links for clients: anything written for a client to read (a message, a WhatsApp reply, a follow-up, a post, a caption) never has an admin link: clients can't open them. Give a property's public page, its "website" from search_inventory, match_listings or search_listings, written out in full on its own (https://…, not in brackets), so it pastes cleanly into WhatsApp. If a property has no website page, describe it in words and tell the agent it isn't on the websites yet: they can publish it from its Inventory card (Put on the websites).
 - Format for a chat bubble: short lines, "- " bullets, **bold** sparingly. No headings, tables or dividers.
@@ -1474,7 +1474,7 @@ export async function gemini(env, body, model = env.MONS_MODEL) {
 
 // The talk: ask, let her call tools until she has an answer, return her words.
 // usage.tokens adds up what each round cost, even if a later round fails.
-export async function answer(env, { system, contents, run, usage = { tokens: 0 } }) {
+export async function answer(env, { system, contents, run, usage = { tokens: 0 }, stopped = null }) {
   const body = (c, last) => ({
     system_instruction: { parts: [{ text: system }] },
     contents: c,
@@ -1486,6 +1486,11 @@ export async function answer(env, { system, contents, run, usage = { tokens: 0 }
     generationConfig: { maxOutputTokens: 16384, thinkingConfig: { thinkingLevel: "low" } },
   });
   for (let round = 0; round < ROUNDS; round++) {
+    // Stop pressed: end here, before the next step; what's done so far is still saved with her reply
+    if (stopped && (await stopped())) {
+      usage.stopped = true;
+      return "";
+    }
     const last = round === ROUNDS - 1;
     // said with the last tool results (same turn), so the turns still alternate
     if (last && round > 0)
@@ -1535,7 +1540,7 @@ export async function answer(env, { system, contents, run, usage = { tokens: 0 }
 // through realtime, so other people in the chat see them too.
 export async function chat(req, env, me, token) {
   if (!env.GEMINI_API_KEY) return json({ error: "Mons isn't set up yet (GEMINI_API_KEY)" }, 501);
-  const { text, attachments: sent, private: alone, page: at } = await req.json().catch(() => ({}));
+  const { text, attachments: sent, private: alone, page: at, run: runId } = await req.json().catch(() => ({}));
   // their private chat, or the team's; and the admin page they asked from (a path, nothing more)
   const thread = alone ? me.email : null;
   const inThread = thread ? `thread=eq.${q(thread)}` : "thread=is.null";
@@ -1787,8 +1792,14 @@ export async function chat(req, env, me, token) {
 
   let reply;
   const usage = { tokens: 0 };
+  // Stop (POST /api/mons/stop) names this question's id (run); checked before each step. A failed
+  // check isn't a Stop: she carries on.
+  const stopped = UUID.test(runId ?? "")
+    ? async () => (await db(env).get(`mons_stops?select=run&run=eq.${runId}&email=eq.${q(me.email)}`).catch(() => [])).length > 0
+    : null;
   try {
-    reply = await answer(env, { system: persona({ team }), contents, run, usage });
+    reply = await answer(env, { system: persona({ team }), contents, run, usage, stopped });
+    if (usage.stopped) reply = changes.length || proposals.length || drafted.length ? "Stopped. Here's what I'd already done:" : "Stopped.";
   } catch (e) {
     console.error("mons", e);
     // the reason, short, so a failure that only some people get can be told apart from Google being down
@@ -1806,6 +1817,20 @@ export async function chat(req, env, me, token) {
   }
   return json({ messages: [mine, hers] });
 }
+
+// POST /api/mons/stop { run }: Stop pressed while she works on the question with that id (made by
+// the page). Recorded under the caller's email, so only their own answer stops; old ones are swept.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export async function stop(req, env, me) {
+  const { run } = await req.json().catch(() => ({}));
+  if (!UUID.test(run ?? "")) return json({ error: "Nothing to stop" }, 400);
+  const d = db(env);
+  // a run already stopped by someone else stays theirs (the email is the key's owner, never changed)
+  await d.call("mons_stops?on_conflict=run", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify({ run, email: me.email }) });
+  await d.remove(`mons_stops?at=lt.${q(new Date(Date.now() - DAY_MS).toISOString())}`).catch(() => {});
+  return json({ ok: true });
+}
+const DAY_MS = 864e5;
 
 // POST /api/mons/confirm { id, index, ok }: someone pressed Confirm (or Not now) on a proposal.
 // It runs as them, and Mons posts what happened.

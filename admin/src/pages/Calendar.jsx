@@ -151,15 +151,24 @@ export default function Calendar() {
           }),
         (e) => setError(e.message)
       );
-    // opened from a link to a day (a booking Mons made): that day, its bookings open beside it
-    const on = params.get("day");
-    if (/^\d{4}-\d{2}-\d{2}$/.test(on ?? "") && addDays(on, 0) === on) {
-      setCursor(on);
-      setDay(on);
-    }
-    if (params.has("google") || params.has("lead") || params.has("day")) setParams({}, { replace: true });
+    // cleared here unless a day is linked too: then the day's effect clears all three in one go
+    // (two setParams in one render: the second, from the same old params, would undo the first)
+    if ((params.has("google") || params.has("lead")) && !params.has("day")) setParams((p) => (p.delete("google"), p.delete("lead"), p), { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // opened from a link to a day (a booking Mons made): that day, its bookings open beside it.
+  // Watched, so a link followed while the Calendar is already open (the Mons panel) still goes there.
+  const linkedDay = params.get("day");
+  useEffect(() => {
+    if (!linkedDay) return;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(linkedDay) && addDays(linkedDay, 0) === linkedDay) {
+      setCursor(linkedDay);
+      setDay(linkedDay);
+    }
+    setParams((p) => (p.delete("day"), p.delete("google"), p.delete("lead"), p), { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedDay]);
 
   async function connect() {
     try {
@@ -789,7 +798,7 @@ function BookingForm({ value: b, onChange, onDone, disabled, seen }) {
       await api(b.id ? "google/update" : "google/book", b);
       const invited = b.guests.length ? " Google emails the guests." : "";
       // a viewing (or tripping) booked for a new or contacted lead moves them on to Viewing; a call doesn't
-      const moved = !b.id && b.lead_id && /^(Viewing|Tripping):/.test(b.title) ? await run(supabase.from("leads").update({ stage: "viewing" }).eq("id", b.lead_id).in("stage", ["new", "contacted"]).select("id")).catch(() => []) : [];
+      const moved = !b.id && b.lead_id && /^(Viewing|Tripping):/.test(b.title) ? await run(supabase.from("leads").update({ stage: "viewing" }).eq("id", b.lead_id).in("stage", ["new", "contacted", "searching"]).select("id")).catch(() => []) : [];
       toast(b.id ? `Saved.${invited}` : `Booked.${invited}${moved.length ? ` ${b.lead_name || "The lead"} moved to Viewing.` : ""}`, b.lead_id && !b.id ? { action: { label: "Open lead", run: () => navigate(`/leads/${b.lead_id}`) } } : undefined);
       onDone();
     } catch (err) {

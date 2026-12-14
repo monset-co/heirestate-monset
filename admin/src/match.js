@@ -153,6 +153,11 @@ export const matches = (lead, inventory, limit = 12, onlyPriorities = false) =>
     .sort((a, b) => b.f.prio - a.f.prio || b.f.score - a.f.score || (a.p.price ?? Infinity) - (b.p.price ?? Infinity))
     .slice(0, limit);
 
+// the same fits as the team reads them on a lead: starred priorities still lead, then what is
+// within budget, priced from the top of it down to the lowest; over budget, then unpriced, last
+export const byBudget = (list) =>
+  [...list].sort((a, b) => b.f.prio - a.f.prio || (a.f.budget === false) - (b.f.budget === false) || (b.p.price ?? -1) - (a.p.price ?? -1));
+
 // A mobile number, tidied so the same person is typed the same way: Philippine numbers in any
 // common shape become +63 917 123 4567; others keep their + and country code. null if it can't be one.
 export function tidyMobile(raw) {
