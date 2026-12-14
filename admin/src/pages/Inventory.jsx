@@ -20,6 +20,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { supabase, run, every, PHOTOS } from "../supabase";
 import { api } from "../api";
 import { SkeletonRows, spring, toast } from "../motion";
+import { RecentlyDeleted, binIt } from "../Bin";
 import { Badge, Empty, ErrorNote, Field, Modal, PageHeader, TabPanel, Tabs, btn, btnDanger, btnGhost, card, input, th, Select, ask, ShareButton, useDismiss, useStored, useLeaveGuard } from "../ui";
 import { peso } from "../crm";
 import { download, toCsv } from "../csv";
@@ -66,6 +67,7 @@ export default function Inventory() {
   const [params, setParams] = useSearchParams();
   const tab = TABS.find((t) => t.id === params.get("tab")) ?? TABS[2];
   const [list, setList] = useState(null);
+  const [reloads, setReloads] = useState(0); // bumped when something comes back from Recently deleted
   const [error, setError] = useState("");
   const [q, setQ] = useState({ text: "", status: ["open"], max: "", furnishing: [], when: "", pets: false, where: "", building: "", near: "", km: "2" });
   const [view, setView] = useState("table"); // or "map"
@@ -143,6 +145,7 @@ export default function Inventory() {
   const f = (isOn) => (isOn ? `${input} border-navy! font-medium` : `${input} bg-sunken! text-muted!`);
   const [filters, setFilters] = useState(false); // phones: filters shown
 
+  const [binOpen, setBinOpen] = useState(false);
   const saved = (row, gone) => {
     setList((all) => (gone ? all.filter((r) => r.id !== row.id) : all.some((r) => r.id === row.id) ? all.map((r) => (r.id === row.id ? row : r)) : [row, ...all]));
     // saved: back to the card (a new property's photos and papers go on it now), not closed
@@ -153,10 +156,14 @@ export default function Inventory() {
   return (
     <>
       <PageHeader title="Inventory" sub="Every property on offer from owners and brokers. Private to the team: nothing here shows on the sites (that's Listings).">
+        <button type="button" className={btnGhost} onClick={() => setBinOpen(true)}>
+          <Trash2 className="size-4" aria-hidden /> Recently deleted
+        </button>
         <button className={btn} onClick={() => show({ status: tab.start }, true)}>
           <Plus className="size-4" aria-hidden /> Add property
         </button>
       </PageHeader>
+      <RecentlyDeleted table="inventory" open={binOpen} onClose={() => setBinOpen(false)} onRestored={() => setReloads((n) => n + 1)} />
 
       <div className="mt-6">
         <Tabs
@@ -368,7 +375,7 @@ export function PropertyView({ row: r, onEdit, onStatus }) {
       ([l]) => alive && setWeb(l ? `https://${l.project ? `${l.project}.` : ""}${DOMAIN}/listings/${l.slug}` : null),
       () => {}
     );
-    run(supabase.from("leads").select("id, name, stage").eq("inventory_id", r.id).limit(5)).then((l) => alive && setTakenBy(l), () => {});
+    run(supabase.from("leads").select("id, name, stage").eq("inventory_id", r.id).in("stage", ["reserved", "closed"]).limit(5)).then((l) => alive && setTakenBy(l), () => {});
     return () => {
       alive = false;
     };
@@ -787,23 +794,16 @@ function PropertyForm({ row, onSaved, onCancel, buildings = [], owners = [] }) {
     }
   }
 
+  // into Recently deleted, with Undo; its photos stay until it's deleted for good (from there, or after 30 days)
   async function remove() {
-    if (!(await ask({ title: "Delete this property?", body: "It's removed from the inventory for good, with its team photos. Its documents stay in the Library.", yes: "Delete", danger: true }))) return;
     try {
-      // its photos have no page of their own once it's gone: they go with it
-      // (the property first: if that fails, the photos are still there)
-      const photos = await run(supabase.from("library_files").select("id, file_path").eq("inventory_id", row.id).eq("shelf", "photos"));
-      await run(supabase.from("inventory").delete().eq("id", row.id));
-      if (photos.length) {
-        await run(supabase.from("library_files").delete().in("id", photos.map((p) => p.id)));
-        await supabase.storage.from(BUCKET).remove(photos.map((p) => p.file_path));
-      }
+      await binIt("inventory", row.id, [row.type, row.building ?? row.location].filter(Boolean).join(", ") || "The property", () => onSaved(row));
       onSaved(row, true);
-      toast("Deleted");
     } catch (err) {
       setError(err.message);
     }
   }
+
 
   const area = (k, label, rows = 3, max = 4000) => (
     <Field label={label}>

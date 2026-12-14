@@ -5,7 +5,8 @@
 // Small changes (notes, reminders, tasks, ticking them off, hot/warm/cold) she makes herself and
 // lists under her reply; bigger ones (a stage, the agent, a booking) she proposes, and someone
 // presses Confirm (POST /api/mons/confirm).
-import { db } from "./supabase.js";
+import { db, headers } from "./supabase.js";
+import { nextRun } from "./schedules.js";
 import * as google from "./google.js";
 import { notify } from "./push.js";
 import { recall } from "./memory.js";
@@ -69,6 +70,7 @@ How you work:
 - Format for a chat bubble: short lines, "- " bullets, **bold** sparingly. No headings, tables or dividers.
 - Peso amounts as ₱1,234,567. Dates in plain words ("Fri 28 Nov, 3pm").
 - For a debriefing, cover: reminders due or overdue, today's and tomorrow's bookings, hot and reserved leads, and tasks that are urgent or due.
+- Schedules (the schedule tool): repeating or one-off reminders, reports you write at a time, checks you run at a time, each the asker's own, in Philippine time. A scheduled report or check reaches you as their message marked "[scheduled]": do it, briefly. Deleting anything is always a proposal (delete_item); leads and Inventory units go to Recently deleted for 30 days.
 - You can act. Small things you do straight away when asked: add a note, a reminder or a task, tick a reminder or task off, set hot/warm/cold, add properties to the inventory, add a new lead. Bigger things you propose and a person confirms with a button under your message: changing a stage, reassigning the agent, booking on the calendar, moving or cancelling a booking, changing a property's details, changing a lead's details, putting a property on the websites as a draft listing. Say plainly what you did, and what is waiting for their Confirm. Each small change has an Undo button under your message.
 - Listings come as pasted text, files (screenshots, flyers, PDF price lists, which you can see) or links. A rent.ph or filipinohomes.com link: open it with read_listing, and save the link and listing code in rph_url/rph_code or fh_url/fh_code. A Facebook link you can't open: ask for a screenshot of the post or its text. A file that isn't a listing: just say what it is and ask what to do.
 - Listings to add: one inventory item per property. Carry over everything the source says, not a summary of it: the agents sell from these cards. Put each detail in its field:
@@ -97,8 +99,8 @@ How you work:
 }
 
 // what she may do herself, and what waits for Confirm
-const SMALL = ["add_note", "add_reminder", "complete_reminder", "add_task", "complete_task", "set_temperature", "add_inventory", "add_lead", "file_documents"];
-const BIG = ["set_stage", "assign_agent", "book", "update_booking", "cancel_booking", "update_inventory", "update_lead", "put_on_website"];
+const SMALL = ["add_note", "add_reminder", "complete_reminder", "add_task", "complete_task", "set_temperature", "add_inventory", "add_lead", "file_documents", "schedule", "add_tag"];
+const BIG = ["set_stage", "assign_agent", "book", "update_booking", "cancel_booking", "update_inventory", "update_lead", "put_on_website", "delete_item", "feature_listing"];
 const WRITES = 25; // changes and proposals in one answer at most
 const MAX_ADD = 10; // listings in one add_inventory: fewer per call, each in full (she's asked for 5)
 
@@ -146,6 +148,7 @@ const LEAD_PROPS = {
   furnishings: { type: "array", items: { type: "string", enum: ["Fully furnished", "Furnished", "Semi-furnished", "Finished", "Unfurnished"] } },
   needed_by: s("YYYY-MM-DD"),
   viewing_time: s(),
+  inventory_id: { type: "integer", description: "The Inventory unit they reserved (its id from search_inventory); null clears it" },
 };
 // where a lead came from (admin/src/crm.js SOURCES), and the Leads sub-tab each wish belongs to
 // (admin/src/pages/LeadForm.jsx KIND_OF)
@@ -410,6 +413,44 @@ const ACT_TOOLS = [
     description: "PROPOSE changing a lead's details (contact details, what they're looking for, budget, areas…); a person confirms. Send only the fields that change; null clears one.",
     parameters: { type: "object", properties: { lead_id: { type: "integer" }, changes: { type: "object", properties: LEAD_PROPS } }, required: ["lead_id", "changes"] },
   },
+  {
+    name: "delete_item",
+    description:
+      "PROPOSE deleting something; a person confirms. A lead or an Inventory unit goes to Recently deleted for 30 days (restorable there); a document, note, reminder, task, tag (from the list and every file) or schedule is deleted for good. Website listings aren't deleted: they're hidden. id: its id from the search tools; for a tag, give name instead.",
+    parameters: {
+      type: "object",
+      properties: { kind: { type: "string", enum: ["lead", "inventory", "document", "note", "reminder", "task", "tag", "schedule"] }, id: { type: "integer" }, name: { type: "string", description: "A tag's name" } },
+      required: ["kind"],
+    },
+  },
+  {
+    name: "feature_listing",
+    description: "PROPOSE featuring a website listing (shown first on the sites, marked Featured) or taking it off; a person confirms.",
+    parameters: { type: "object", properties: { listing_id: { type: "integer" }, featured: { type: "boolean" } }, required: ["listing_id", "featured"] },
+  },
+  {
+    name: "schedule",
+    description:
+      "Schedule something for the person asking, in Philippine time: a repeating or one-off reminder (comes to their private chat with a push), a report you write then (e.g. their pipeline every weekday at 8), or a check you run then (e.g. every Friday find leads quiet 30 days and propose marking them cold; big changes still wait for them to confirm). what: the reminder's words, or the request to answer at that time, written as they'd ask it.",
+    parameters: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["reminder", "report", "check"] },
+        what: { type: "string" },
+        every: { type: "string", enum: ["once", "day", "weekday", "week", "month"] },
+        at: { type: "string", description: "HH:MM, 24-hour, Philippine time" },
+        weekday: { type: "integer", description: "For week: 0 Sunday … 6 Saturday" },
+        monthday: { type: "integer", description: "For month: 1–31 (a short month uses its last day)" },
+        date: { type: "string", description: "For once: YYYY-MM-DD (else the next time it's that hour)" },
+      },
+      required: ["kind", "what", "every", "at"],
+    },
+  },
+  {
+    name: "add_tag",
+    description: "Add a tag to the Library's list, in a group (an existing one, or a new one).",
+    parameters: { type: "object", properties: { name: { type: "string" }, group: { type: "string" } }, required: ["name", "group"] },
+  },
 ];
 
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
@@ -636,8 +677,97 @@ export function actions(env, token, me, team) {
       await u.update(`leads?id=eq.${l.id}`, c).catch((e) => Promise.reject(dbSaid(e)));
       return { text: `Updated ${l.name}: ${listChanges(c)}`, url: at(l) };
     },
+    // confirmed by a person (BIG): leads and units to Recently deleted, the rest for good
+    async delete_item(args) {
+      const d = await doomed(u, args);
+      if (d.table === "leads" || d.table === "inventory") {
+        await u.call("rpc/bin", { method: "POST", body: JSON.stringify({ p_table: d.table, p_id: d.id }) });
+        return { text: `Moved ${d.name} to Recently deleted (restorable there for 30 days)`, url: d.table === "leads" ? "/leads" : "/inventory" };
+      }
+      if (d.table === "doc_tags") {
+        await u.call("rpc/doc_tag_delete", { method: "POST", body: JSON.stringify({ p_name: d.id }) });
+        return { text: `Deleted the tag “${d.id}”, from the list and every file that had it`, url: "/documents" };
+      }
+      const gone = await u.remove(`${d.table}?id=eq.${d.id}`);
+      if (!gone?.length) throw fail("It's already gone, or it isn't yours to delete");
+      // a Library file's stored copy too (the row went with this person's own rights)
+      if (d.table === "library_files")
+        await fetch(`${env.SUPABASE_URL}/storage/v1/object/library`, { method: "DELETE", headers: { ...headers(env.SUPABASE_SECRET_KEY), "Content-Type": "application/json" }, body: JSON.stringify({ prefixes: [gone[0].file_path] }) }).catch((e) => console.error("library file", e));
+      return { text: `Deleted ${d.name}`, url: d.url };
+    },
+    async feature_listing({ listing_id, featured }) {
+      const [l] = await u.update(`listings?id=eq.${Number(listing_id) || 0}`, { featured: !!featured });
+      if (!l) throw fail(`There's no listing #${listing_id}`);
+      return { text: featured ? `Featured “${l.title}”: first on the sites${l.published ? " within a minute" : " once it's published"}` : `“${l.title}” is no longer featured`, url: `/listings/${l.id}` };
+    },
+    async schedule(args) {
+      const c = scheduleOf(args);
+      const mine = await u.get("mons_schedules?select=id&active=eq.true&limit=21");
+      if (mine.length >= 20) throw fail("You have 20 schedules already: ask me to delete one first (list_schedules)");
+      const [r] = await u.insert("mons_schedules", c).catch((e) => Promise.reject(dbSaid(e)));
+      return { text: `Scheduled ${c.kind === "reminder" ? "a reminder" : `a ${c.kind}`} “${c.what.slice(0, 80)}”, ${everyWords(c)}; first ${sayAt(c.next_at)}`, url: "/mons?chat=me", undo: [{ table: "mons_schedules", id: r.id, del: true }] };
+    },
+    async add_tag({ name, group }) {
+      const n = String(name ?? "").trim().replace(/\s+/g, " ");
+      const g = String(group ?? "").trim() || "Other";
+      if (!n || n.length > 60 || /[,"\\{}]/.test(n)) throw fail("A tag name: up to 60 characters, without commas, quotes or braces");
+      const rows = await u.get("doc_tags?select=name,grp,sort");
+      if (rows.some((r) => r.name.toLowerCase() === n.toLowerCase())) throw fail(`“${n}” is already a tag`);
+      const sort = Math.max(0, ...rows.filter((r) => r.grp === g || !rows.some((x) => x.grp === g)).map((r) => r.sort)) + 1;
+      await u.insert("doc_tags", { name: n, grp: g, sort }).catch((e) => Promise.reject(dbSaid(e)));
+      return { text: `Added the tag “${n}” to ${g}`, url: "/documents" };
+    },
   };
 }
+
+// what delete_item would remove, looked up with the asker's own rights: its table, id, name and page
+const DOOMED = {
+  lead: ["leads", "name", (r) => `/leads/${r.id}`],
+  inventory: ["inventory", null, (r) => `/inventory?open=${r.id}`],
+  document: ["library_files", "file_name", () => "/documents"],
+  note: ["lead_notes", "body", (r) => `/leads/${r.lead_id}?tab=Notes`],
+  reminder: ["reminders", "body", (r) => `/leads/${r.lead_id}?tab=Reminders`],
+  task: ["tasks", "body", () => "/notes"],
+  schedule: ["mons_schedules", "what", () => "/mons?chat=me"],
+};
+async function doomed(u, { kind, id, name }) {
+  if (kind === "tag") {
+    const [t] = await u.get(`doc_tags?select=name&name=eq.${q(String(name ?? "").trim())}`);
+    if (!t) throw fail(`“${name}” isn't a tag`);
+    return { table: "doc_tags", id: t.name, name: `the tag “${t.name}”`, url: "/documents" };
+  }
+  const k = DOOMED[kind];
+  if (!k) throw fail(`I can delete a ${Object.keys(DOOMED).join(", ")} or tag`);
+  const [r] = await u.get(`${k[0]}?id=eq.${Number(id) || 0}`);
+  if (!r) throw fail(`There's no ${kind} #${id} (or it isn't yours)`);
+  const label = k[1] ? String(r[k[1]]).slice(0, 80) : nameOfListing(r);
+  return { table: k[0], id: r.id, name: `the ${kind} “${label}”`, url: k[2](r) };
+}
+
+// a schedule as the table keeps it, from what she was asked; next_at worked out here
+const SCHED_EVERY = ["once", "day", "weekday", "week", "month"];
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+function scheduleOf({ kind, what, every, at, weekday, monthday, date }) {
+  if (!["reminder", "report", "check"].includes(kind)) throw fail("A schedule is a reminder, a report or a check");
+  if (!SCHED_EVERY.includes(every)) throw fail(`How often: ${SCHED_EVERY.join(", ")}`);
+  const w = String(what ?? "").trim();
+  if (!w || w.length > 1000) throw fail("What's it for? (up to 1,000 characters)");
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(at ?? "").trim());
+  if (!m) throw fail("At what time? Like 08:00 or 17:30");
+  const c = { kind, what: w, every, at_time: `${m[1].padStart(2, "0")}:${m[2]}`, weekday: every === "week" ? Number(weekday ?? 1) : null, monthday: every === "month" ? Number(monthday ?? 1) : null };
+  if (c.weekday != null && !(c.weekday >= 0 && c.weekday <= 6)) throw fail("The day of the week: 0 Sunday … 6 Saturday");
+  if (c.monthday != null && !(c.monthday >= 1 && c.monthday <= 31)) throw fail("The day of the month: 1–31");
+  let next;
+  if (every === "once" && date) {
+    if (!isDay(String(date))) throw fail("The date like 2026-12-20");
+    next = Date.parse(`${date}T${c.at_time}:00+08:00`);
+    if (!(next > Date.now())) throw fail("That time has passed");
+  } else next = nextRun(c);
+  return { ...c, next_at: new Date(next).toISOString() };
+}
+const everyWords = (c) =>
+  ({ once: "once", day: `every day at ${c.at_time}`, weekday: `every weekday at ${c.at_time}`, week: `every ${DAYS[c.weekday]} at ${c.at_time}`, month: `on day ${c.monthday} of each month at ${c.at_time}` })[c.every];
+const sayAt = (iso) => new Date(iso).toLocaleString("en-PH", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
 // a time ("2026-12-10T14:00") in words, or an all-day booking's day as it is
 const sayWhen = (s) => (String(s).length > 10 ? say(String(s).slice(0, 16)) : String(s));
@@ -726,6 +856,16 @@ async function propose(kind, args, run) {
     if (f.error) throw fail(f.error);
     const what = [b.title !== was.title && `title “${b.title}”`, b.start !== toForm(was).start && `to ${sayWhen(b.start)}${b.allDay ? "" : `–${b.end.slice(11)}`}`, b.location !== was.location && `at ${b.location || "no place"}`, args.notes != null && "new notes", args.guests && `guests ${f.guests.join(", ") || "none"}`].filter(Boolean);
     return { summary: `Change “${was.title.slice(0, 80)}”: ${what.join(", ") || "nothing"}${f.guests.length ? `. Google tells the guests` : ""}`, url: dayAt(b.start) };
+  }
+  if (kind === "delete_item") {
+    const d = await doomed(run.db, args);
+    const binned = d.table === "leads" || d.table === "inventory";
+    return { summary: `Delete ${d.name}${binned ? " (to Recently deleted: restorable for 30 days)" : d.table === "doc_tags" ? ", from the list and every file that has it" : ", for good"}`, url: d.url };
+  }
+  if (kind === "feature_listing") {
+    const [l] = await run.db.get(`listings?select=id,title,published&id=eq.${Number(args.listing_id) || 0}`);
+    if (!l) throw fail(`There's no listing #${args.listing_id}`);
+    return { summary: args.featured ? `Feature “${l.title}” on the sites (shown first, marked Featured)` : `Stop featuring “${l.title}”`, url: `/listings/${l.id}` };
   }
   if (kind === "put_on_website") {
     const [r] = await run.db.get(`inventory?select=id,type,building,location,price,status,summary&id=eq.${Number(args.inventory_id) || 0}`);
@@ -844,6 +984,11 @@ const TOOLS = [
         agent_email: { type: "string" },
       },
     },
+  },
+  {
+    name: "list_schedules",
+    description: "The asker's own schedules (repeating reminders, reports, checks), with when each runs next.",
+    parameters: { type: "object", properties: {} },
   },
   {
     name: "list_tasks",
@@ -1127,6 +1272,7 @@ function tools(env, token, team) {
       const rows = await u.get(`reminders?${f.join("&")}`);
       return rows.map(({ agent_id, ...r }) => ({ ...r, agent: agentName(agent_id) }));
     },
+    list_schedules: () => u.get("mons_schedules?select=id,kind,what,every,at_time,weekday,monthday,next_at,active&active=eq.true&order=next_at"),
     async list_tasks({ assignee_email, include_done }) {
       // team tasks only: her replies land in the shared chat, so someone's private notes would be read out to everyone
       const f = ["select=id,body,assignee,due_on,urgent,done_at,lead_id,created_by", "private=eq.false", "order=due_on.asc.nullslast", "limit=60"];
@@ -1504,7 +1650,8 @@ export async function answer(env, { system, contents, run, usage = { tokens: 0 }
   });
   for (let round = 0; round < ROUNDS; round++) {
     // Stop pressed: end here, before the next step; what's done so far is still saved with her reply
-    if (stopped && (await stopped())) {
+    // (not before the first: nothing has run yet, and each check is a request against the Worker's limit)
+    if (stopped && round > 0 && (await stopped())) {
       usage.stopped = true;
       return "";
     }
@@ -1895,7 +2042,7 @@ export async function confirm(req, env, me, token) {
 // POST /api/mons/undo { id, index }: Undo under one of her small changes. What to undo was written
 // down when she made it (each change's undo: a row to delete, or fields to put back), so the request
 // only names the change; it runs as whoever pressed it.
-const UNDOABLE = ["lead_notes", "reminders", "tasks", "leads", "inventory", "library_files", "listing_photos"];
+const UNDOABLE = ["lead_notes", "reminders", "tasks", "leads", "inventory", "library_files", "listing_photos", "mons_schedules"];
 export async function undo(req, env, me, token) {
   const { id, index } = await req.json().catch(() => ({}));
   const u = db(env, token);

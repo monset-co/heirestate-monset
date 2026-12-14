@@ -326,6 +326,34 @@ await admin("select doc_tag_restore('Turnover Acceptance', 'Turnover', 5, $1)", 
 assert.deepEqual((await admin("select tags from library_files where file_name = 'lease.pdf'"))[0].tags, ["Valid ID", "Turnover Acceptance"]);
 assert.deepEqual(await stranger("select doc_tag_delete('Valid ID') ids").then((r) => r[0].ids), [], "a stranger changes nothing");
 assert.equal((await admin("select count(*)::int n from doc_tags where name = 'Valid ID'"))[0].n, 1);
+// Recently deleted: out of every list at once, back with its notes on Restore; for good only from the bin
+const [binme] = await admin("insert into leads (source_site, name, mobile) values ('main', 'Bin Me', '0917') returning id");
+await admin("insert into lead_notes (lead_id, body) values ($1, 'a note')", [binme.id]);
+await admin("select bin('leads', $1)", [binme.id]);
+assert.equal((await admin("select count(*)::int n from leads where id = $1", [binme.id]))[0].n, 0, "gone from the lists");
+await fails(() => admin("update leads set name = 'x' where id = $1 returning id", [binme.id]).then((r) => r.length || Promise.reject(new Error("no row"))), /no row/);
+assert.deepEqual((await admin("select name from binned('leads')")).map((r) => r.name), ["Bin Me"]);
+await fails(() => stranger("select bin('leads', 1)"), /Not allowed/);
+await fails(() => admin("select bin('admin_users', 1)"), /Only leads/);
+await fails(() => admin("insert into leads (source_site, name, mobile, deleted_at) values ('main', 'x', '0917', now())"), /row-level security/);
+await admin("select unbin('leads', $1)", [binme.id]);
+assert.equal((await admin("select count(*)::int n from lead_notes where lead_id = $1", [binme.id]))[0].n, 1, "its notes came back with it");
+await fails(() => admin("select * from purge_binned('leads', $1)", [binme.id]), /isn't in Recently deleted/);
+await admin("select bin('leads', $1)", [binme.id]);
+await admin("select * from purge_binned('leads', $1)", [binme.id]);
+assert.equal((await db.query("select count(*)::int n from leads where id = $1", [binme.id])).rows[0].n, 0, "deleted for real");
+const [unit] = await admin("insert into inventory (type, building) values ('Studio', 'Bin Tower') returning id");
+await admin("select bin('inventory', $1)", [unit.id]);
+assert.equal((await admin("select count(*)::int n from inventory where id = $1", [unit.id]))[0].n, 0);
+assert.match((await admin("select name from binned('inventory')"))[0].name, /Bin Tower/);
+await admin("select unbin('inventory', $1)", [unit.id]);
+
+// Mons' schedules: each person's own
+await admin("insert into mons_schedules (kind, what, every, at_time, next_at) values ('report', 'my pipeline', 'weekday', '08:00', now())");
+assert.equal((await agent("select count(*)::int n from mons_schedules"))[0].n, 0, "nobody sees another's schedules");
+await fails(() => admin("insert into mons_schedules (email, kind, what, every, at_time, next_at) values ('agent@example.com', 'report', 'x', 'day', '08:00', now())"), /row-level security/);
+await fails(() => admin("insert into doc_tags (name, grp) values ('Say \"hi\"', 'Other')"), /check constraint/);
+
 // a budget range can't run backwards
 await fails(() => admin("insert into leads (source_site, name, mobile, budget_min, budget_max) values ('main', 'x', '0917', 50000, 20000)"), /budget_range/);
 

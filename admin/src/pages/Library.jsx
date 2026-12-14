@@ -2,7 +2,7 @@
 // shelf. Drop files anywhere on the page, or on the bin (which also opens the file picker when
 // clicked or tapped), and open them here: PDFs in the reader, or
 // presented full screen; CSVs as a table; Excel, Word and PowerPoint in Microsoft's viewer.
-import { ArrowDownToLine, Download, Folder, Pencil, Play, Search, Tag, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Download, Folder, Pencil, Play, Search, SlidersHorizontal, Tag, Trash2 } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
@@ -10,6 +10,7 @@ import { Live, LiveLi, SkeletonRows, toast } from "../motion";
 import { Empty, ErrorNote, Modal, PageHeader, Select, ask, btn, btnGhost, card, input, deleteWithUndo, putBack } from "../ui";
 import { ago } from "../crm";
 import { TagFilter, TagPicker } from "../Tags";
+import { PickedPlace, PlaceSearch, loadPlaces, usePropertyPeek } from "../PropertyPeek";
 import { ICON, Viewer, kindOf, size } from "./FilesTab";
 
 export const BUCKET = "library";
@@ -70,13 +71,11 @@ const SORTS = {
   size: ["Largest first", (a, b) => (b.size ?? 0) - (a.size ?? 0)],
 };
 // a name as it's searched: "Price_List-2026.pdf" finds "price list 2026"
-const words = (s) => s.toLowerCase().replace(/[_\-.]+/g, " ");
+export const words = (s) => s.toLowerCase().replace(/[_\-.]+/g, " ");
 // everything a property is known by, for search and for picking it: its name, where it is, its
 // owner or broker, and its Rent.ph / Filipino Homes codes
-const propertyWords = (r) => [r.type, r.building, r.location, r.source, r.rph_code, r.fh_code].filter(Boolean).join(" ");
+export const propertyWords = (r) => [r.type, r.building, r.location, r.source, r.rph_code, r.fh_code].filter(Boolean).join(" ");
 // a property as the picker lists it: "Property #12 · 2BR Condo, Avida Riala · Lahug · Owner: Juan Cruz"
-const placeOf = (r) =>
-  [`Property #${r.id}`, [r.type, r.building ?? r.location].filter(Boolean).join(", "), r.building && r.location, r.source && `Owner: ${r.source}`, r.rph_code, r.fh_code].filter(Boolean).join(" · ");
 export const signed = async (f, secs = 300) => (await run(supabase.storage.from(BUCKET).createSignedUrl(f.file_path, secs))).signedUrl;
 
 /** Stores one file on a shelf, filed under a property if `link` says ({ inventory_id } or { listing_id }); the row comes back. */
@@ -96,31 +95,20 @@ export async function addToLibrary(shelf, file, link = {}, name = file.name) {
   }
 }
 
-// Tag a file and file it under a property or listing. The properties are typed into a native
-// list, so any of hundreds can be found by a word of its name.
+// Tag a file and file it under a property or listing, found by any word of its name, owner or code
+// and opened right here to check it's the one.
 export function FileIt({ file, onSaved, onTagRemoved, onTagRestored }) {
   const [tags, setTags] = useState(file.tags ?? []);
   const p = propertyOf(file);
-  const [where, setWhere] = useState(p ? `${p.key.startsWith("i") ? "Property" : "Listing"} #${p.key.slice(1)} · ${p.name}` : "");
-  const [places, setPlaces] = useState([]);
+  // where it's filed: { link: { inventory_id } | { listing_id }, name }, or null
+  const [where, setWhere] = useState(p ? { link: p.key.startsWith("i") ? { inventory_id: Number(p.key.slice(1)) } : { listing_id: Number(p.key.slice(1)) }, name: p.name } : null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    Promise.all([
-      run(supabase.from("inventory").select("id, type, building, location, source, rph_code, fh_code").order("updated_at", { ascending: false }).limit(3000)),
-      run(supabase.from("listings").select("id, title").order("updated_at", { ascending: false }).limit(1000)),
-    ]).then(
-      ([inv, lis]) => setPlaces([...inv.map(placeOf), ...lis.map((l) => `Listing #${l.id} · ${l.title}`)]),
-      (e) => setError(e.message)
-    );
-  }, []);
   async function save(e) {
     e.preventDefault();
-    const m = where.trim() && where.match(/^(Property|Listing) #(\d+)/);
-    if (where.trim() && !m) return setError("Pick the property from the list as it's shown, or clear the box");
     setBusy(true);
     try {
-      const link = { inventory_id: m?.[1] === "Property" ? Number(m[2]) : null, listing_id: m?.[1] === "Listing" ? Number(m[2]) : null };
+      const link = { inventory_id: where?.link.inventory_id ?? null, listing_id: where?.link.listing_id ?? null };
       const ids = (file.batch ?? [file]).map((f) => f.id);
       const rows = await run(supabase.from("library_files").update({ tags, ...link }).in("id", ids).select(WITH_PROPERTY));
       rows.forEach(onSaved);
@@ -133,15 +121,32 @@ export function FileIt({ file, onSaved, onTagRemoved, onTagRestored }) {
   return (
     <form onSubmit={save} className="grid gap-4 text-sm">
       <p className="truncate text-muted">{(file.batch ?? [file]).map((f) => f.file_name).join(", ")}</p>
-      <label className="grid gap-1.5">
+      <div className="grid min-w-0 gap-1.5">
         <span className="label text-ink">Property or listing</span>
-        <input list="library-places" value={where} onChange={(e) => setWhere(e.target.value)} placeholder="Type a building, unit, owner's name, code or listing…" className={input} />
-        <datalist id="library-places">{places.map((x) => <option key={x} value={x} />)}</datalist>
-      </label>
+        {where ? (
+          <PickedPlace link={where.link} name={where.name} onClear={() => setWhere(null)} onError={setError} />
+        ) : (
+          <PlaceSearch listings onPick={(link, name) => setWhere({ link, name })} placeholder="A building, unit, owner's name, code or listing…" onError={setError} />
+        )}
+      </div>
       <TagPicker value={tags} onChange={setTags} onRemoved={onTagRemoved} onRestored={onTagRestored} />
       <ErrorNote error={error} />
       <button type="submit" className={btn} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
     </form>
+  );
+}
+
+// a property opens its card over the page (peek, from usePropertyPeek); a listing opens its page
+function Place({ to, peek, className, children }) {
+  const id = to.match(/^\/inventory\?open=(\d+)/)?.[1];
+  return id ? (
+    <button type="button" onClick={(e) => (e.stopPropagation(), peek(Number(id)))} className={`${className} text-left`}>
+      {children}
+    </button>
+  ) : (
+    <Link to={to} className={className} onClick={(e) => e.stopPropagation()}>
+      {children}
+    </Link>
   );
 }
 
@@ -155,6 +160,7 @@ export default function Library({ shelf }) {
   const q = params.get("q") ?? "";
   const kind = params.get("kind") ?? "";
   const by = params.get("by") ?? "";
+  const [filters, setFilters] = useState(false); // phones: the filters shown
   // tags picked in the filter: a file with any of them shows (?tag=A,B)
   const picked = useMemo(() => (params.get("tag") ?? "").split(",").filter(Boolean), [params]);
   const grouped = params.get("group") === "property";
@@ -302,20 +308,22 @@ export default function Library({ shelf }) {
   const [places, setPlaces] = useState(null);
   useEffect(() => {
     if (places || typed.trim().length < 2) return;
-    Promise.all([
-      run(supabase.from("inventory").select("id, type, building, location, source, rph_code, fh_code").order("updated_at", { ascending: false }).limit(3000)),
-      run(supabase.from("listings").select("id, title, location").order("updated_at", { ascending: false }).limit(1000)),
-    ]).then(([inv, lis]) => setPlaces({ inv, lis }), () => setPlaces({ inv: [], lis: [] }));
+    loadPlaces().then(setPlaces, () => setPlaces({ inv: [], lis: [] }));
   }, [typed, places]);
+  // a property found or filed here opens its card over the page, to check it; a listing opens its page
+  const [peek, peeking] = usePropertyPeek(setError);
+
+  // each property's and listing's words worked out once when they load, not on every keystroke
+  const placeWords = useMemo(() => places && { inv: places.inv.map((r) => words(propertyWords(r))), lis: places.lis.map((l) => words(`${l.title} ${l.location ?? ""}`)) }, [places]);
   const placeHits = useMemo(() => {
     const want = words(typed).split(/\s+/).filter(Boolean);
     if (!places || !want.length || typed.trim().length < 2) return [];
-    const hit = (text) => want.every((w) => words(text).includes(w));
+    const hit = (text) => want.every((w) => text.includes(w));
     return [
-      ...places.inv.filter((r) => hit(propertyWords(r))).map((r) => ({ key: `i${r.id}`, name: [r.type, r.building ?? r.location].filter(Boolean).join(", ") || `Property #${r.id}`, sub: r.source, to: `/inventory?open=${r.id}`, kind: "Inventory" })),
-      ...places.lis.filter((l) => hit(`${l.title} ${l.location ?? ""}`)).map((l) => ({ key: `l${l.id}`, name: l.title, sub: l.location, to: `/listings/${l.id}`, kind: "Listing" })),
+      ...places.inv.filter((r, i) => hit(placeWords.inv[i])).map((r) => ({ key: `i${r.id}`, name: [r.type, r.building ?? r.location].filter(Boolean).join(", ") || `Property #${r.id}`, sub: r.source, to: `/inventory?open=${r.id}`, kind: "Inventory" })),
+      ...places.lis.filter((l, i) => hit(placeWords.lis[i])).map((l) => ({ key: `l${l.id}`, name: l.title, sub: l.location, to: `/listings/${l.id}`, kind: "Listing" })),
     ].slice(0, 8);
-  }, [places, typed]);
+  }, [places, placeWords, typed]);
   // grouped: a folder for each property with more than one file; the rest stay loose below
   const folders = useMemo(() => {
     if (!grouped || !shown) return [];
@@ -327,6 +335,7 @@ export default function Library({ shelf }) {
   const inFolder = new Set(folders.flatMap((d) => d.files.map((f) => f.id)));
   const loose = shown?.filter((f) => !inFolder.has(f.id));
   const filtering = !!(q || kind || by || picked.length);
+  const narrowing = !!by + picked.length + grouped + (sort !== "new"); // what the folded Filters hold
   const small = "press grid size-9 pointer-coarse:size-11 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg";
 
   // one file's row: open it, its tags and property, then tag, rename, download, delete
@@ -334,10 +343,11 @@ export default function Library({ shelf }) {
     const kind = kindOf(f.file_name);
     const Icon = ICON[kind] ?? ICON.pdf;
     return (
-      <LiveLi key={f.id} i={i} className="flex items-center gap-3 px-4 py-3">
+      // phones: the name has the row, its tags and the actions wrap onto lines below it
+      <LiveLi key={f.id} i={i} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
         <Icon className="size-5 shrink-0 text-muted" aria-hidden />
-        <button type="button" onClick={() => view(f)} className="min-w-0 flex-1 text-left">
-          <span className="block truncate font-medium text-fg hover:underline">{f.file_name}</span>
+        <button type="button" onClick={() => view(f)} className="min-w-0 flex-1 basis-40 text-left">
+          <span className="block font-medium text-fg [overflow-wrap:anywhere] hover:underline focus-visible:underline max-sm:line-clamp-2 sm:truncate">{f.file_name}</span>
           <span className="block text-xs text-muted">
             {size(f.size)} · {f.uploaded_by?.split("@")[0]} · {ago(f.created_at)}
           </span>
@@ -349,16 +359,17 @@ export default function Library({ shelf }) {
           )}
         </button>
         {/* its tags and property: a tap on a tag shows everything tagged so */}
-        <span className="hidden max-w-[45%] flex-wrap justify-end gap-1 sm:flex">
+        <span className="flex flex-wrap gap-1 empty:hidden max-sm:order-last max-sm:w-full max-sm:pl-8 sm:max-w-[45%] sm:justify-end">
           {(f.tags ?? []).map((t) => (
             <button key={t} type="button" onClick={() => setParam("tag", t)} title={`Show everything tagged ${t}`} className="press rounded-full bg-sunken px-2 py-0.5 text-xs text-fg hover:bg-line">{t}</button>
           ))}
           {!grouped && propertyOf(f) && (
-            <Link to={propertyOf(f).to} className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-xs text-muted hover:text-fg">
+            <Place peek={peek} to={propertyOf(f).to} className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-xs text-muted hover:text-fg">
               <Folder className="size-3" aria-hidden /> {propertyOf(f).name}
-            </Link>
+            </Place>
           )}
         </span>
+        <span className="flex items-center gap-1 max-sm:w-full max-sm:justify-end">
         {shelf === "presentations" && kind === "pdf" && (
           <button type="button" onClick={() => view(f, true)} className={`${btnGhost} px-3 py-1.5 text-xs`}>
             <Play className="size-3.5" aria-hidden /> Present
@@ -376,6 +387,7 @@ export default function Library({ shelf }) {
         <button type="button" onClick={() => remove(f)} className={`${small} hover:text-danger`} aria-label={`Delete ${f.file_name}`}>
           <Trash2 className="size-4" />
         </button>
+        </span>
       </LiveLi>
     );
   };
@@ -404,13 +416,15 @@ export default function Library({ shelf }) {
           onClick={() => picker.current.click()}
           disabled={!!busy}
           data-over={over || undefined}
-          className="group relative grid place-items-center gap-1 overflow-hidden rounded-xl border-[1.5px] border-dashed border-line bg-surface/60 px-6 py-7 text-center transition-[border-color,background-color,transform] duration-200 ease-[var(--ease-out)] hover:border-muted/60 hover:bg-surface active:scale-[0.99] disabled:cursor-progress data-over:scale-[1.01] data-over:border-gold data-over:bg-gold/10"
+          className="group relative grid place-items-center gap-1 overflow-hidden rounded-xl border-[1.5px] border-dashed border-line bg-surface/60 px-4 py-4 text-center sm:px-6 sm:py-7 transition-[border-color,background-color,transform] duration-200 ease-[var(--ease-out)] hover:border-muted/60 hover:bg-surface active:scale-[0.99] disabled:cursor-progress data-over:scale-[1.01] data-over:border-gold data-over:bg-gold/10"
         >
           <span className="grid size-10 place-items-center rounded-full bg-sunken text-muted transition-[transform,background-color,color] duration-200 ease-[var(--ease-out)] group-hover:-translate-y-0.5 group-hover:text-fg group-data-over:-translate-y-1 group-data-over:bg-gold group-data-over:text-navy-deep">
             <ArrowDownToLine className="size-5" aria-hidden />
           </span>
-          <span className="mt-1 text-sm font-medium text-fg">{busy ? `Adding ${busy.at + 1} of ${busy.of}…` : over ? `Let go to add to ${s.title}` : "Drop files here, or choose them"}</span>
-          <span className="text-xs text-muted">{s.say} · up to 1 GB each</span>
+          <span className="mt-1 text-sm font-medium text-fg">
+            {busy ? `Adding ${busy.at + 1} of ${busy.of}…` : over ? `Let go to add to ${s.title}` : <><span className="pointer-coarse:hidden">Drop files here, or choose them</span><span className="hidden pointer-coarse:inline">Choose files to add</span></>}
+          </span>
+          <span className="text-xs text-muted max-sm:hidden">{s.say} · up to 1 GB each</span>
           {busy && (
             <span aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 bg-gold/20">
               <span className="block h-full bg-gold transition-[width] duration-300 ease-[var(--ease-out)]" style={{ width: `${((busy.at + 0.5) / busy.of) * 100}%` }} />
@@ -419,29 +433,40 @@ export default function Library({ shelf }) {
         </button>
         <input ref={picker} type="file" multiple hidden accept={s.types.map((t) => `.${t}`).join(",")} onChange={(e) => (upload(e.target.files), (e.target.value = ""))} />
         <ErrorNote error={error} />
-        {/* find: by name, then narrow by kind and who added it, in the order wanted */}
-        <div className="flex flex-wrap gap-3">
-          <label className="relative min-w-0 flex-1 basis-56">
+        {/* find: by name, then narrow by kind and who added it, in the order wanted. Phones: the search
+            stays in view as the list scrolls, and the rest folds behind Filters, as on Leads */}
+        <div className="sticky top-[calc(4rem+env(safe-area-inset-top))] z-10 -mx-4 flex gap-2 bg-bg px-4 py-2 sm:static sm:mx-0 sm:p-0 lg:top-0">
+          <label className="relative min-w-0 flex-1">
             <span className="sr-only">Search {s.title.toLowerCase()}</span>
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
-            <input type="search" placeholder="Search names, owners, properties, tags and what's inside…" value={q} onChange={(e) => setParam("q", e.target.value)} className={`${input} pl-9`} />
+            <input type="search" placeholder="Search names, owners, properties, tags, what's inside…" value={q} onChange={(e) => setParam("q", e.target.value)} className={`${input} pl-9`} />
           </label>
+          <button type="button" onClick={() => setFilters((x) => !x)} aria-expanded={filters} className={`${btnGhost} shrink-0 px-3 sm:hidden ${narrowing ? "border-navy" : ""}`}>
+            <SlidersHorizontal className="size-4" aria-hidden /> Filters{narrowing ? ` · ${narrowing}` : ""}
+          </button>
+        </div>
+        <div className={`${filters ? "flex" : "hidden"} -mt-1 flex-col gap-3 sm:mt-0 sm:flex sm:flex-row sm:flex-wrap`}>
           {people.length > 1 && (
-            <Select aria-label="Added by" value={by} onChange={(e) => setParam("by", e.target.value)} className={`${input} w-auto min-w-40 flex-1 sm:flex-none`}>
-              <option value="">Anyone</option>
-              {people.map((p) => <option key={p} value={p}>{`Added by ${p.split("@")[0]}`}</option>)}
-            </Select>
+            <div className="sm:min-w-40">
+              <Select aria-label="Added by" value={by} onChange={(e) => setParam("by", e.target.value)} className={`${input} w-full`}>
+                <option value="">Added by anyone</option>
+                {people.map((p) => <option key={p} value={p}>{`Added by ${p.split("@")[0]}`}</option>)}
+              </Select>
+            </div>
           )}
           <TagFilter value={picked} onChange={(ts) => setParam("tag", ts.join(","))} counts={tagCounts} />
           <button type="button" aria-pressed={grouped} onClick={() => setParam("group", grouped ? "" : "property")} className={`${btnGhost} ${grouped ? "border-navy bg-navy text-cream" : ""}`}>
             <Folder className="size-4" aria-hidden /> By property
           </button>
-          <Select aria-label="Order" value={sort} onChange={(e) => setParam("sort", e.target.value === "new" ? "" : e.target.value)} className={`${input} w-auto min-w-40 flex-1 sm:flex-none`}>
-            {Object.entries(SORTS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
-          </Select>
+          <div className="sm:min-w-40">
+            <Select aria-label="Order" value={sort} onChange={(e) => setParam("sort", e.target.value === "new" ? "" : e.target.value)} className={`${input} w-full`}>
+              {Object.entries(SORTS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
+            </Select>
+          </div>
         </div>
         {kinds.length > 1 && (
-          <div role="group" aria-label="Kind of file" className="-mt-1 flex flex-wrap gap-2">
+          // phones: one row that scrolls sideways, not a wall of chips
+          <div role="group" aria-label="Kind of file" className="-mx-4 -mt-1 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0 [&>button]:shrink-0">
             {[["", files.length], ...kinds].map(([k, n]) => (
               <button
                 key={k || "all"}
@@ -458,7 +483,14 @@ export default function Library({ shelf }) {
 
         <div className={card}>
           {!shown ? (
-            <div className="p-4"><SkeletonRows n={4} /></div>
+            error ? (
+              <Empty>
+                Couldn't load the files.{" "}
+                <button type="button" className="font-medium text-fg underline underline-offset-2" onClick={() => location.reload()}>Try again</button>
+              </Empty>
+            ) : (
+              <div className="p-4"><SkeletonRows n={4} /></div>
+            )
           ) : !shown.length ? (
             <Empty>
               {files.length ? (
@@ -478,7 +510,7 @@ export default function Library({ shelf }) {
                     <summary className="flex cursor-pointer items-center gap-2 bg-sunken/50 px-4 py-2.5 text-sm font-medium text-fg">
                       <Folder className="size-4 text-gold-ink" aria-hidden /> <span className="min-w-0 flex-1 truncate">{d.name}</span>
                       <span className="text-xs text-muted tabular-nums">{d.files.length}</span>
-                      <Link to={d.to} className="text-xs text-muted underline underline-offset-2 hover:text-fg" onClick={(e) => e.stopPropagation()}>Open property</Link>
+                      <Place peek={peek} to={d.to} className="text-xs text-muted underline underline-offset-2 hover:text-fg">Open property</Place>
                     </summary>
                     <ul className="divide-y divide-line border-t border-line pl-4">{d.files.map(fileRow)}</ul>
                   </details>
@@ -494,14 +526,14 @@ export default function Library({ shelf }) {
             <ul className="flex flex-wrap gap-2">
               {placeHits.map((h) => (
                 <li key={h.key}>
-                  <Link to={h.to} className="press inline-flex max-w-[22rem] items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-fg hover:border-muted/50">
+                  <Place peek={peek} to={h.to} className="press inline-flex max-w-full sm:max-w-[22rem] items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-fg hover:border-muted/50">
                     <Folder className="size-4 shrink-0 text-gold-ink" aria-hidden />
                     <span className="min-w-0 truncate">
                       <span className="font-medium">{h.name}</span>
                       {h.sub && <span className="text-muted"> · {h.sub}</span>}
                     </span>
                     <span className="shrink-0 text-xs text-muted">{h.kind} →</span>
-                  </Link>
+                  </Place>
                 </li>
               ))}
             </ul>
@@ -517,6 +549,7 @@ export default function Library({ shelf }) {
 
       {over && <div aria-hidden className="pointer-events-none absolute -inset-3 z-20 rounded-2xl ring-2 ring-gold/40" />}
       {open && <Viewer {...open} onClose={() => setOpen(null)} />}
+      {peeking}
       <Modal open={!!filing} onClose={() => setFiling(null)} title={filing?.batch?.length > 1 ? `Tag and file ${filing.batch.length} files` : "Tag and file"}>
         {filing && (
           <FileIt

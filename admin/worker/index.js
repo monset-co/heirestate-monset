@@ -17,6 +17,7 @@
 //   PublicApi.agents()                 the agents' names the enquiry form offers (on_website)
 // Secrets: SUPABASE_SECRET_KEY, RESEND_API_KEY, CF_API_TOKEN, WA_TOKEN, WA_APP_SECRET, WA_VERIFY_TOKEN, GOOGLE_CLIENT_SECRET, VAPID_PRIVATE_KEY, GEMINI_API_KEY, CF_AIG_TOKEN (wrangler secret put). The rest is in
 // wrangler.admin.jsonc's vars.
+import * as schedules from "./schedules.js";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { db, whoIs } from "./supabase.js";
 import { mail } from "./mail.js";
@@ -161,7 +162,7 @@ async function geo(q) {
 async function remind(env) {
   const due = await db(env).get(
     // a closed or lost lead's reminders stay quiet: the deal is over (they wait, unsent, if it reopens)
-    `reminders?select=id,body,due_at,lead_id,agent:admin_users(email,name),lead:leads!inner(name,stage,agent:admin_users(email))&lead.stage=not.in.(closed,lost)&done_at=is.null&emailed_at=is.null&due_at=lte.${q(new Date().toISOString())}&limit=50`
+    `reminders?select=id,body,due_at,lead_id,agent:admin_users(email,name),lead:leads!inner(name,stage,agent:admin_users(email))&lead.stage=not.in.(closed,lost)&lead.deleted_at=is.null&done_at=is.null&emailed_at=is.null&due_at=lte.${q(new Date().toISOString())}&limit=50`
   );
   if (!due.length) return;
   const everyone = (await db(env).get("admin_users?select=email&active=eq.true")).map((a) => a.email);
@@ -349,6 +350,9 @@ export default {
     ctx.waitUntil(library.extractPending(env).catch((e) => console.error("library", e)));
     // the calendar's notification reminders, pushed to the agents they're for
     ctx.waitUntil(google.pushReminders(env, controller.scheduledTime).catch((e) => console.error("booking reminders", e)));
+    // Mons' schedules (repeating reminders, reports, checks) and Recently deleted, emptied after 30 days
+    ctx.waitUntil(schedules.run(env, controller.scheduledTime).catch((e) => console.error("mons schedules", e)));
+    ctx.waitUntil(schedules.emptyBin(env).catch((e) => console.error("bin", e)));
     // the bell keeps two months
     ctx.waitUntil(db(env).remove(`notifications?created_at=lt.${new Date(Date.now() - 60 * 864e5).toISOString()}`).catch((e) => console.error("bell", e)));
   },

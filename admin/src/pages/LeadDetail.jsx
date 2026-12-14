@@ -9,6 +9,8 @@ import LeadForm from "./LeadForm";
 import { CATEGORIES, ON_THE_CLOCK, OPEN, SITES, SOURCES, STAGES, TEMPS, ago, papersDue, quiet, peso, when } from "../crm";
 import Activity from "./Activity";
 import FilesTab, { FILES } from "./FilesTab";
+import { PlaceSearch, unitName, usePropertyPeek } from "../PropertyPeek";
+import { binIt } from "../Bin";
 import { NOTE, Notes, Pinned } from "./StickyNotes";
 import { Chat, THREAD } from "./WhatsApp";
 import { useMe } from "../me";
@@ -57,21 +59,17 @@ export default function LeadDetail() {
     run(supabase.from("lead_overview").select("*").eq("id", lid).maybeSingle()).then((o) => still(lid) && o && setOverview(o), () => {});
   };
 
-  // the Data Privacy Act: a person may ask for their details to be deleted
+  // into Recently deleted, with Undo: 30 days to change their mind, then gone for good. A person who
+  // asks for their data to be deleted (the Data Privacy Act) is deleted for good from there at once.
   async function remove() {
-    if (!(await ask({ title: `Delete ${lead.name} for good?`, body: "Their notes, files, reminders, WhatsApp chat and history go too. Do this when they ask for their data to be deleted. It can't be undone.", yes: "Delete for good", danger: true }))) return;
     try {
-      // Storage won't let the database delete files, so their paths are read first and the files go
-      // once the lead is gone (a failed delete then leaves their files working, not broken)
-      const files = await run(supabase.from("lead_files").select("file_path").eq("lead_id", lead.id));
-      await run(supabase.rpc("delete_lead", { p_id: lead.id }));
-      if (files.length) await run(supabase.storage.from(FILES).remove(files.map((f) => f.file_path)));
-      toast("Lead deleted, with its notes, files, reminders and history");
+      await binIt("leads", lead.id, lead.name, () => navigate(`/leads/${lead.id}`));
       navigate("/leads");
     } catch (e) {
       setError(e.message);
     }
   }
+
 
   if (!lead)
     return error ? (
@@ -102,7 +100,7 @@ export default function LeadDetail() {
           <Pencil className="size-4" aria-hidden /> Edit details
         </button>
         <button className={btnDanger} onClick={remove}>
-          <Trash2 className="size-4" aria-hidden /> Delete on request
+          <Trash2 className="size-4" aria-hidden /> Delete
         </button>
       </div>
       <p className="mt-1 text-sm text-muted">
@@ -208,7 +206,7 @@ function FollowUp({ lead, o, onTab, onRemind, busy }) {
           <span className="inline-flex flex-wrap items-center gap-1.5">
             <span className="text-accent-ink">No next step. Remind:</span>
             {SOON.slice(1).map(([label, due]) => (
-              <button key={label} type="button" disabled={busy} onClick={() => onRemind(due())} className="press min-h-8 rounded-full border border-line px-2.5 text-xs font-medium hover:bg-sunken">
+              <button key={label} type="button" disabled={busy} onClick={() => onRemind(due())} className="press min-h-8 pointer-coarse:min-h-11 rounded-full border border-line px-2.5 text-xs font-medium hover:bg-sunken">
                 {label}
               </button>
             ))}
@@ -253,61 +251,50 @@ function LeadChat({ lead, chat, setChat, onNote }) {
 
 // a lead with what it came from on the website and the unit it reserved (leads.inventory_id)
 const LEAD = "*, listing:listings(id, title), unit:inventory(id, type, building, location, price, price_text, status)";
-const unitName = (u) => [u.type, u.building ?? u.location].filter(Boolean).join(", ") || `Property #${u.id}`;
 
-// The unit a lead reserved: its Inventory card, a tap away, or a picker to say which when it's not
-// set yet (straight after moving to Reserved). Saves as it's picked, with Undo.
+// The unit a lead reserved: its card, tapped open right here to check it, or a search to say which
+// when it's not set yet (straight after moving to Reserved). Saves as it's picked, with Undo.
 function ReservedUnit({ lead, change, busy }) {
-  const [units, setUnits] = useState(null);
-  const [typed, setTyped] = useState("");
   const [picking, setPicking] = useState(!lead.inventory_id);
-  const want = picking || !lead.inventory_id;
-  useEffect(() => {
-    if (!want || units) return;
-    run(supabase.from("inventory").select("id, type, building, location, source").order("updated_at", { ascending: false }).limit(3000)).then(
-      (r) => setUnits(r.map((u) => [`#${u.id} · ${[unitName(u), u.building && u.location, u.source && `Owner: ${u.source}`].filter(Boolean).join(" · ")}`, u.id])),
-      () => setUnits([])
-    );
-  }, [want, units]);
+  const [error, setError] = useState("");
+  const [peek, peeking] = usePropertyPeek(setError);
   async function save(id) {
     await change({ inventory_id: id }, id ? "Reserved unit saved. Its papers go on its Inventory card too." : "Reserved unit removed");
     setPicking(false);
-    setTyped("");
   }
   const u = lead.unit;
   if (u && !picking)
     return (
-      <div className="flex items-stretch gap-2">
-        <Link to={`/inventory?open=${u.id}`} className="group flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-line bg-bg px-3 py-2.5 hover:border-muted/50">
+      <div className="flex min-w-0 items-stretch gap-2">
+        <button type="button" onClick={() => peek(u.id)} className="group flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-line bg-bg px-3 py-2.5 text-left hover:border-muted/50">
           <Building2 className="size-5 shrink-0 text-gold-ink" aria-hidden />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium text-fg group-hover:text-accent-ink">{unitName(u)}</span>
             <span className="block truncate text-xs text-muted">{[u.building && u.location, u.price != null ? peso(u.price) : u.price_text, u.status?.join(", ")].filter(Boolean).join(" · ")}</span>
           </span>
           <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
-        </Link>
-        <button type="button" disabled={busy} onClick={() => setPicking(true)} className="press rounded-md px-2 text-xs font-medium text-accent-ink hover:bg-sunken">
+        </button>
+        <button type="button" disabled={busy} onClick={() => setPicking(true)} className="press shrink-0 rounded-md px-2 text-xs font-medium text-accent-ink hover:bg-sunken">
           Change
         </button>
+        {peeking}
       </div>
     );
-  const id = units?.find(([label]) => label === typed)?.[1];
   return (
-    <div className="flex gap-2">
-      <input list="reserved-units" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Which unit? Type a building, owner or #id" aria-label="Reserved unit" className={input} />
-      <datalist id="reserved-units">{(units ?? []).map(([label]) => <option key={label} value={label} />)}</datalist>
-      <button type="button" className={btn} disabled={busy || !id} onClick={() => save(id)}>
-        Save
-      </button>
-      {u && (
-        <button type="button" className={btnGhost} onClick={() => setPicking(false)}>
-          Cancel
-        </button>
-      )}
-      {lead.inventory_id && (
-        <button type="button" className={btnGhost} disabled={busy} onClick={() => save(null)} aria-label="Remove the reserved unit">
-          <X className="size-4" aria-hidden />
-        </button>
+    <div className="grid min-w-0 gap-2">
+      <PlaceSearch onPick={(link) => save(link.inventory_id)} placeholder="Which unit? A building, owner, code or #id" onError={setError} autoFocus={!!u} />
+      <ErrorNote error={error} />
+      {(u || lead.inventory_id) && (
+        <div className="flex gap-2">
+          {u && (
+            <button type="button" className={btnGhost} onClick={() => setPicking(false)}>
+              Cancel
+            </button>
+          )}
+          <button type="button" className={btnGhost} disabled={busy} onClick={() => save(null)}>
+            <X className="size-4" aria-hidden /> No unit
+          </button>
+        </div>
       )}
     </div>
   );

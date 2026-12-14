@@ -29,7 +29,7 @@ export default function Dashboard() {
       every(() => supabase.from("leads").select("id, name, stage, interest, source_site, created_at, reserved_at").order("created_at", { ascending: false }).order("id")),
       every(() => supabase.from("lead_overview").select("id, last_contact_at, papers_verified").order("id")),
       every(() => supabase.from("commissions").select("sale_date, project, listing_id, unit_code, cancelled").order("id")),
-      run(supabase.from("reminders").select("id, body, due_at, lead_id, agent_id, lead:leads(name, agent_id)").is("done_at", null).lte("due_at", endOfToday.toISOString()).order("due_at")),
+      run(supabase.from("reminders").select("id, body, due_at, lead_id, agent_id, lead:leads!inner(name, agent_id)").is("done_at", null).lte("due_at", endOfToday.toISOString()).order("due_at")),
     ]).then(([leads, overview, commissions, reminders]) => {
       const o = new Map(overview.map((r) => [r.id, r]));
       setData({ leads: leads.map((l) => ({ ...l, ...o.get(l.id) })), commissions, reminders });

@@ -116,7 +116,7 @@ export function Toaster() {
             role={t.error ? "alert" : undefined}
             className={`pointer-events-auto flex max-w-md items-center gap-4 rounded-xl ${t.error ? "bg-danger" : "bg-navy"} py-2.5 pr-2.5 pl-4 text-sm text-cream shadow-[0_16px_40px_-12px_rgb(12_21_38/0.5)] ring-1 ring-cream/10`}
           >
-            <span className="py-1">{t.text}</span>
+            <span className="min-w-0 py-1 [overflow-wrap:anywhere]">{t.text}</span>
             {t.action && (
               <button
                 onClick={() => {

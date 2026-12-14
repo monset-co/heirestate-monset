@@ -22,7 +22,7 @@ const KINDS = {
 const READ = {
   note: (ids) => `lead_notes?select=id,lead_id,body,author_email,created_at,leads(name)&id=in.(${ids})`,
   wa: (ids) => `wa_messages?select=id,body,direction,created_at,wa_threads(lead_id,name,leads(name))&id=in.(${ids})`,
-  lead: (ids) => `leads?select=id,name,interest,message,created_at&id=in.(${ids})`,
+  lead: (ids) => `leads?deleted_at=is.null&select=id,name,interest,message,created_at&id=in.(${ids})`,
   chat: (ids) => `mons_messages?select=id,body,from_mons,author,created_at&id=in.(${ids})`,
 };
 const shape = {

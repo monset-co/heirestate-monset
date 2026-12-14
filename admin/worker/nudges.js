@@ -69,12 +69,12 @@ export async function run(env, now = Date.now()) {
   const iso = (ms) => q(new Date(ms).toISOString());
   const [leads, reminders, fresh] = await Promise.all([
     d.get(
-      "leads?select=id,name,stage,temperature,reserved_at,looking_to,property_types,areas,buildings,near,near_km,furnishings,budget_min,budget_max,needed_by,priorities,agent:admin_users(email,active)" +
+      "leads?deleted_at=is.null&select=id,name,stage,temperature,reserved_at,looking_to,property_types,areas,buildings,near,near_km,furnishings,budget_min,budget_max,needed_by,priorities,agent:admin_users(email,active)" +
         "&stage=in.(new,contacted,searching,viewing,negotiation,reserved)&agent_id=not.is.null&limit=2000"
     ),
     // a day late, but not ancient: turning this on mustn't bring up every forgotten one at once
-    d.get(`reminders?select=id,body,due_at,lead_id,agent:admin_users(email,active),lead:leads!inner(name,stage,agent:admin_users(email,active))&lead.stage=not.in.(${QUIET})&done_at=is.null&due_at=lt.${iso(now - DAY)}&due_at=gt.${iso(now - 14 * DAY)}&limit=200`),
-    d.get(`inventory?select=id,status,type,location,building,lat,lng,furnishing,price,price_text,available,available_from&created_at=gt.${iso(now - DAY)}&limit=200`),
+    d.get(`reminders?select=id,body,due_at,lead_id,agent:admin_users(email,active),lead:leads!inner(name,stage,agent:admin_users(email,active))&lead.stage=not.in.(${QUIET})&lead.deleted_at=is.null&done_at=is.null&due_at=lt.${iso(now - DAY)}&due_at=gt.${iso(now - 14 * DAY)}&limit=200`),
+    d.get(`inventory?deleted_at=is.null&select=id,status,type,location,building,lat,lng,furnishing,price,price_text,available,available_from&created_at=gt.${iso(now - DAY)}&limit=200`),
   ]);
   // ponytail: one in.() list of every open lead; chunk it if open leads ever run into the thousands
   const overview = leads.length ? await d.get(`lead_overview?select=id,last_contact_at,next_step_at,papers_verified&id=in.(${leads.map((l) => l.id).join(",")})`) : [];

@@ -259,7 +259,7 @@ function Draft({ from, leads, onSave, onCancel }) {
       {error && <ErrorNote error={error} />}
       <div className="flex items-center gap-1.5">
         {COLORS.map((c) => (
-          <button key={c} type="button" onClick={() => setF({ ...f, color: c })} aria-label={`${c} note`} aria-pressed={f.color === c} className={`sticky-${c} size-7 rounded-full border border-black/15 ${f.color === c ? "ring-2 ring-navy ring-offset-1" : ""}`} />
+          <button key={c} type="button" onClick={() => setF({ ...f, color: c })} aria-label={`${c} note`} aria-pressed={f.color === c} className={`sticky-${c} size-7 pointer-coarse:size-10 rounded-full border border-black/15 ${f.color === c ? "ring-2 ring-navy ring-offset-1" : ""}`} />
         ))}
         <button type="button" onClick={() => setF({ ...f, urgent: !f.urgent })} aria-pressed={f.urgent} title="Urgent" className={`${tool} ml-auto ${f.urgent ? "bg-burgundy text-cream opacity-100 hover:bg-burgundy" : ""}`}>
           <Flag className="size-4" aria-hidden />

@@ -4,20 +4,19 @@
 // also the panel on every desktop page (MonsPanel, in Shell.jsx), which tells her the page. Files can be
 // dropped, pasted or attached (screenshots, flyers, PDF price lists): they go to the mons-uploads
 // bucket and the Worker hands them to her with the message.
-import { Check, Copy, Download, ExternalLink, FileText, Mic, Paperclip, Pencil, Send, Sparkles, Square, Undo2, X } from "lucide-react";
-import { Fragment, Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, Copy, Download, FileText, Mic, Paperclip, Pencil, Send, Sparkles, Square, Undo2, X } from "lucide-react";
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
 import { api } from "../api";
 import { useMe } from "../me";
 import { SkeletonRows, toast } from "../motion";
 import { ErrorNote, Modal, btn, btnGhost, card, input } from "../ui";
+import { usePropertyPeek } from "../PropertyPeek";
 import { when } from "../crm";
 import MonsUsage from "../MonsUsage";
 import { Viewer, kindOf } from "./FilesTab";
 import { DesignView, isDesign } from "../Design";
-// a property's card, opened from her reply: loaded on first open, since the chat rides on every page
-const PropertyView = lazy(() => import("./Inventory").then((m) => ({ default: m.PropertyView })));
 
 // what she can read, as the mons-uploads bucket and the Worker allow (admin/worker/mons.js FILE_TYPES)
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -226,10 +225,10 @@ function Proposal({ p, onAnswer }) {
       </p>
       {p.state === "pending" ? (
         <div className="mt-2 flex gap-2">
-          <button type="button" className={`${btn} !px-3 !py-1.5 !text-xs`} disabled={!!busy} onClick={() => answer(true)}>
+          <button type="button" className={`${btn} !px-3 !py-1.5 pointer-coarse:!py-2.5 !text-xs`} disabled={!!busy} onClick={() => answer(true)}>
             {busy === "confirm" ? "Confirming…" : "Confirm"}
           </button>
-          <button type="button" className={`${btnGhost} !px-3 !py-1.5 !text-xs`} disabled={!!busy} onClick={() => answer(false)}>
+          <button type="button" className={`${btnGhost} !px-3 !py-1.5 pointer-coarse:!py-2.5 !text-xs`} disabled={!!busy} onClick={() => answer(false)}>
             Not now
           </button>
         </div>
@@ -296,10 +295,11 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   const [preview, setPreview] = useState(null); // a Word draft being looked at
   const [design, setDesign] = useState(null); // a graphic she laid out, being looked at
   const [viewing, setViewing] = useState(null); // { file, url }: a PDF, photo or CSV being looked at
-  const [property, setProperty] = useState(null); // an Inventory property opened from her reply
+  const [openProperty, propertyBox] = usePropertyPeek(setError); // an Inventory property opened from her reply, over the chat
   const [stopping, setStopping] = useState(false);
   const box = useRef(null); // the message box, focused to edit a message back into it
   const runId = useRef(null); // the question she's working on, so Stop names that one and no other
+  const sentAt = useRef(0); // when the last question went: a Stop right after it is a double-click on Send
   const end = useRef(null);
   const picker = useRef(null);
   const rec = useRef(null); // the dictation running, if any
@@ -394,6 +394,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
         })
       );
       runId.current = crypto.randomUUID();
+      sentAt.current = Date.now();
       const { messages } = await api("mons", { text: body, attachments, private: alone, page, run: runId.current });
       setMsgs((l) => messages.reduce(merge, l ?? []));
       // stopped: what they asked comes back into the box, to change and send again
@@ -413,6 +414,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   // Stop: she ends before her next step (mons.js stop); what she already did stays, with its Undo
   async function stop() {
     if (stopping || !runId.current) return; // still uploading files: nothing has reached her yet
+    if (Date.now() - sentAt.current < 600) return; // Send double-clicked: its second click lands on Stop, in the same spot
     setStopping(true);
     try {
       await api("mons/stop", { run: runId.current });
@@ -433,19 +435,6 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
       t?.focus();
       t?.setSelectionRange(t.value.length, t.value.length);
     });
-  }
-
-  // a property from her reply, in a box over the chat; the card loads in it
-  async function openProperty(id) {
-    setProperty({ id, loading: true });
-    try {
-      const row = await run(supabase.from("inventory").select("*").eq("id", id).maybeSingle());
-      if (!row) throw new Error(`Property #${id} isn't in the inventory any more (it may have been deleted).`);
-      setProperty((p) => (p?.id === id ? row : p));
-    } catch (e) {
-      setProperty((p) => (p?.id === id ? null : p)); // only this one's box: another may have opened since
-      setError(e.message);
-    }
   }
 
   async function decide(id, index, ok) {
@@ -498,23 +487,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
       {preview && <DocPreview file={preview} onClose={() => setPreview(null)} />}
       {design && <DesignView file={design} onClose={() => setDesign(null)} />}
       {viewing && <Viewer file={{ file_name: viewing.file.name }} url={viewing.url} onClose={() => setViewing(null)} />}
-      <Modal open={!!property} onClose={() => setProperty(null)} title={property?.type || "Property"} guard={false}>
-        {property &&
-          (property.loading ? (
-            <SkeletonRows n={4} />
-          ) : (
-            <>
-              <Suspense fallback={<SkeletonRows n={4} />}>
-                <PropertyView row={property} />
-              </Suspense>
-              <div className="mt-4 flex justify-end border-t border-line pt-3">
-                <Link to={`/inventory?open=${property.id}`} onClick={() => setProperty(null)} className={btn}>
-                  <ExternalLink className="size-4" aria-hidden /> See in inventory
-                </Link>
-              </div>
-            </>
-          ))}
-      </Modal>
+      {propertyBox}
       {drag && (
         <div className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-xl border-2 border-dashed border-gold bg-surface/90 text-sm text-fg" aria-hidden>
           <span className="flex items-center gap-2">

@@ -12,6 +12,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useInstall } from "./install";
 import { supabase } from "./supabase";
 import { useMe } from "./me";
+import { useScheduledMons } from "./scheduledMons";
 import { SkeletonRows, spring, Toaster } from "./motion";
 import { Confirmer } from "./ui";
 import Rail, { useSlim } from "./Rail";
@@ -106,6 +107,7 @@ function Mark() {
 
 export default function Shell() {
   const me = useMe();
+  useScheduledMons(); // scheduled Mons reports and checks, run here when due
   const { pathname } = useLocation();
   const section = "/" + (pathname.split("/")[1] ?? "");
   const [more, setMore] = useState(false);

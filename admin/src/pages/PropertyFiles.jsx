@@ -108,6 +108,8 @@ export default function PropertyFiles({ inventoryId, listingId }) {
       const signedUrls = await run(supabase.storage.from(BUCKET).createSignedUrls(list.map((p) => p.file_path), 600));
       const files = await Promise.all(
         list.map(async (p, i) => {
+          // a link not signed comes back as null, and fetching "null" would get the admin's own page
+          if (!signedUrls[i]?.signedUrl) throw new Error(`${p.file_name} couldn't be fetched`);
           const r = await fetch(signedUrls[i].signedUrl);
           if (!r.ok) throw new Error(`${p.file_name} couldn't be fetched`);
           const b = await r.blob();
@@ -230,7 +232,7 @@ export default function PropertyFiles({ inventoryId, listingId }) {
                     {urls[p.file_path] && <img src={urls[p.file_path]} alt={p.file_name} loading="lazy" onError={resign(BUCKET, p.file_path, (url) => setUrls((u) => ({ ...u, [p.file_path]: url })))} className="size-full object-cover" />}
                   </button>
                   {picked?.has(p.id) && <Check className="pointer-events-none absolute top-1.5 left-1.5 size-5 rounded-full bg-gold p-0.5 text-navy" aria-hidden />}
-                  <button type="button" onClick={() => remove(p)} hidden={!!picked} className="absolute top-1 right-1 grid size-7 pointer-coarse:size-10 place-items-center rounded-md bg-navy-deep/70 text-cream opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Delete ${p.file_name}`}>
+                  <button type="button" onClick={() => remove(p)} hidden={!!picked} className="absolute top-1 right-1 grid size-7 pointer-coarse:size-10 place-items-center rounded-md bg-navy-deep/70 text-cream opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Delete ${p.file_name}`}>
                     <Trash2 className="size-3.5" />
                   </button>
                 </li>

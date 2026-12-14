@@ -5,7 +5,7 @@
 // Google's own event: edits, colours and all-day bookings show the same in Google Calendar, and
 // guests get Google's invitations and updates from the connected Gmail. Opened from a lead
 // (?lead=id), the booking is filled in from them.
-import { Bell, CalendarPlus, ChevronLeft, ChevronRight, ExternalLink, MapPin, Pencil, Plus, Repeat, Users, X } from "lucide-react";
+import { Bell, Building2, CalendarPlus, ChevronLeft, ChevronRight, ExternalLink, MapPin, Pencil, Plus, Repeat, Users, X } from "lucide-react";
 import { m as motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -13,6 +13,7 @@ import { api } from "../api";
 import { supabase, run, every } from "../supabase";
 import { Skeleton, spring, toast } from "../motion";
 import { Badge, Drawer, Empty, ErrorNote, Field, Modal, PageHeader, btn, btnDanger, btnGhost, card, input, Select, ask } from "../ui";
+import { PlaceSearch, usePropertyPeek } from "../PropertyPeek";
 
 const TZ = "Asia/Manila";
 // formatters are costly to make and the views ask for hundreds: each kind is made once
@@ -851,10 +852,7 @@ function BookingForm({ value: b, onChange, onDone, disabled, seen }) {
           </Field>
         </div>
       )}
-      <Field label="Where">
-        <input value={b.location} onChange={set("location")} maxLength={500} placeholder="The property, the office, or a meeting link" list="cal-places" autoComplete="off" className={input} />
-        <datalist id="cal-places">{known.places.map((x) => <option key={x} value={x} />)}</datalist>
-      </Field>
+      <Where value={b.location} onChange={(location) => onChange({ ...b, location })} places={known.places} />
       <Field label="Guests" hint="Type a name or an email: leads, the team and past guests come up. Google emails each one an invitation they can accept, and any change. Leave empty for a booking only you see.">
         <Guests
           value={b.guests}
@@ -870,7 +868,7 @@ function BookingForm({ value: b, onChange, onDone, disabled, seen }) {
             Default
           </button>
           {Object.entries(GCOLOR).map(([id, [name, hex]]) => (
-            <button key={id} type="button" role="radio" aria-checked={b.color === id} aria-label={name} title={name} onClick={() => onChange({ ...b, color: id })} style={{ background: hex }} className={`size-7 rounded-full ${b.color === id ? "ring-2 ring-navy ring-offset-2 ring-offset-surface" : ""}`} />
+            <button key={id} type="button" role="radio" aria-checked={b.color === id} aria-label={name} title={name} onClick={() => onChange({ ...b, color: id })} style={{ background: hex }} className={`size-7 pointer-coarse:size-10 rounded-full ${b.color === id ? "ring-2 ring-navy ring-offset-2 ring-offset-surface" : ""}`} />
           ))}
         </div>
       </Field>
@@ -1068,6 +1066,60 @@ function Guests({ value, people, onChange, onPick }) {
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+// Where: first a choice, a unit from the Inventory (searched, and opened here to check it's the one)
+// or typed in (the office, a meeting link, any address). A unit picked fills in its name and area,
+// still editable, with its card a tap away. Editing a booking that already has a place starts typed.
+function Where({ value, onChange, places }) {
+  const [mode, setMode] = useState(value ? "typed" : null); // null: not chosen yet
+  const [unit, setUnit] = useState(null); // the Inventory unit it came from, to open its card
+  const [error, setError] = useState("");
+  const [peek, peeking] = usePropertyPeek(setError);
+  const choice = (on) => `press flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-medium ${on ? "border-navy bg-navy text-cream" : "border-line bg-surface text-fg hover:border-muted/50"}`;
+  return (
+    <div className="grid min-w-0 gap-2 text-sm" role="group" aria-labelledby="cal-where">
+      <span id="cal-where" className="label block text-ink">Where</span>
+      <div className="flex gap-2">
+        <button type="button" aria-pressed={mode === "inventory"} onClick={() => setMode("inventory")} className={choice(mode === "inventory")}>
+          <Building2 className="size-4" aria-hidden /> From the inventory
+        </button>
+        <button type="button" aria-pressed={mode === "typed"} onClick={() => setMode("typed")} className={choice(mode === "typed")}>
+          <Pencil className="size-4" aria-hidden /> Type it in
+        </button>
+      </div>
+      {mode === "inventory" && !unit && (
+        <PlaceSearch
+          autoFocus
+          placeholder="Which unit? A building, owner, code or #id"
+          onError={setError}
+          onPick={(link, name, row) => {
+            setUnit(link.inventory_id);
+            // the unit and its area, not the owner: the guests see this
+            onChange([name, row.building && row.location].filter(Boolean).join(", ").slice(0, 500));
+          }}
+        />
+      )}
+      {(mode === "typed" || unit) && (
+        <div className="flex min-w-0 gap-2">
+          <input value={value} onChange={(e) => onChange(e.target.value)} maxLength={500} autoFocus={mode === "typed" && !value} placeholder="The office, a meeting link, or an address" list="cal-places" autoComplete="off" aria-labelledby="cal-where" className={`${input} min-w-0 flex-1`} />
+          {unit && (
+            <>
+              <button type="button" onClick={() => peek(unit)} className={`${btnGhost} shrink-0 px-3`} title="Open its Inventory card">
+                <Building2 className="size-4" aria-hidden /> <span className="hidden sm:inline">Card</span>
+              </button>
+              <button type="button" onClick={() => (setUnit(null), onChange(""))} className={`${btnGhost} shrink-0 px-3`} aria-label="Pick another unit">
+                <X className="size-4" aria-hidden />
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      <datalist id="cal-places">{places.map((x) => <option key={x} value={x} />)}</datalist>
+      <ErrorNote error={error} />
+      {peeking}
     </div>
   );
 }

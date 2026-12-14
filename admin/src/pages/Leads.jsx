@@ -1,11 +1,12 @@
-import { ChevronRight, MessageCircle, Phone, Plus, Search, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, MessageCircle, Phone, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useMe } from "../me";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { supabase, run, every } from "../supabase";
 import { m as motion } from "motion/react";
 import { Live, LiveTr, SkeletonRows, spring } from "../motion";
-import { Badge, Empty, ErrorNote, Modal, PageHeader, TabPanel, Tabs, btn, card, input, th, Select, useStored } from "../ui";
+import { Badge, Empty, ErrorNote, Modal, PageHeader, TabPanel, Tabs, btn, btnGhost, card, input, th, Select, useStored } from "../ui";
+import { RecentlyDeleted } from "../Bin";
 import LeadForm from "./LeadForm";
 import { Chip } from "./Matches";
 import { CATEGORIES, ON_THE_CLOCK, OPEN, SITES, STAGES, TEMPS, ago, papersDue, quiet } from "../crm";
@@ -38,6 +39,8 @@ export default function Leads() {
   const [lastKind, setLastKind] = useStored("leads-kind", ""); // the tab used last on this device
   const kind = CATEGORIES[params.get("kind")] ? params.get("kind") : CATEGORIES[lastKind] ? lastKind : "pre-selling";
   const [adding, setAdding] = useState(false);
+  const [binOpen, setBinOpen] = useState(false);
+  const [reloads, setReloads] = useState(0); // bumped when a lead comes back from Recently deleted
   const [filters, setFilters] = useState(false); // phones: the list, stage and site pickers, folded away
   const filtered = (listKey !== "open") + !!stage + !!site;
 
@@ -49,7 +52,7 @@ export default function Leads() {
       const o = new Map(overview.map((r) => [r.id, r]));
       setList((cached = leads.map((l) => ({ ...l, ...o.get(l.id) }))));
     }, (e) => setError(e.message));
-  }, []);
+  }, [reloads]);
 
   // ponytail: every lead loaded and filtered in the browser; move the search to SQL past a few thousand
   const typed = useDeferredValue(text); // typing stays quick: the filtering catches up a beat behind
@@ -69,10 +72,14 @@ export default function Leads() {
   return (
     <>
       <PageHeader title="Leads" sub="Every inquiry: from the sites' forms (each emailed to its agent the moment it arrives), and the ones you add by hand.">
+        <button type="button" className={btnGhost} onClick={() => setBinOpen(true)}>
+          <Trash2 className="size-4" aria-hidden /> Recently deleted
+        </button>
         <button className={btn} onClick={() => setAdding(true)}>
           <Plus className="size-4" aria-hidden /> Add lead
         </button>
       </PageHeader>
+      <RecentlyDeleted table="leads" open={binOpen} onClose={() => setBinOpen(false)} onRestored={() => setReloads((n) => n + 1)} />
 
       <div className="mt-6">
         <Tabs
