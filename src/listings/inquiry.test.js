@@ -15,7 +15,7 @@ test("a complete form becomes a lead", () => {
 test("a viewing date only for viewings; unknown fields are dropped", () => {
   const { lead } = validate({ ...good, intent: "prices", tin: "123-456-789", id_number: "X" });
   assert.equal(lead.viewing_time, null);
-  assert.equal(lead.interest, "Price list: Studio");
+  assert.equal(lead.interest, "Quote: Studio");
   assert.ok(!("tin" in lead) && !("id_number" in lead));
 });
 

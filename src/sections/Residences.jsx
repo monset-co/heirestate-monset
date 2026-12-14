@@ -189,10 +189,10 @@ function Unit({ unit, name, tour, onTour, onBook }) {
           {/* the type's own next step */}
           <div className="mt-10 bg-stone p-6">
             <p className="font-display text-[1.35rem] leading-tight text-ink">Interested in the {unit.name.toLowerCase()}?</p>
-            <p className="mt-2 text-[0.95rem] text-ink/70">Get its current price list and the layouts still open, or see the dress-up unit in person.</p>
+            <p className="mt-2 text-[0.95rem] text-ink/70">Get a quote and the layouts still open, or see the dress-up unit in person.</p>
             <div className="mt-5 flex flex-wrap gap-3">
               <button type="button" onClick={() => onBook("prices", unit.id)} className={`${ask} bg-(--accent) text-paper hover:bg-ink`}>
-                Request the price list
+                Get a quote
               </button>
               <button type="button" onClick={() => onBook("viewing", unit.id)} className={`${ask} border border-ink/25 text-ink hover:bg-ink hover:text-paper`}>
                 Book a viewing

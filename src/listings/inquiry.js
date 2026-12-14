@@ -4,7 +4,7 @@
 // a database key.
 
 // what the visitor wants, as the form's intents name it
-export const INTERESTS = { viewing: "Book a viewing", prices: "Price list", plans: "Floor plans", invest: "Investing" };
+export const INTERESTS = { viewing: "Book a viewing", prices: "Quote", plans: "Floor plans", invest: "Investing" };
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const text = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 

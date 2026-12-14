@@ -45,7 +45,7 @@ export default function Terms({ terms, onBook }) {
               onClick={() => onBook("prices")}
               className="justify-self-start rounded-full bg-(--accent) px-6 py-3.5 text-paper transition-[background-color,transform] duration-200 hover:bg-ink active:scale-[0.97] motion-reduce:transform-none md:justify-self-end"
             >
-              Request the price list
+              Get a quote
             </button>
           )}
         </div>

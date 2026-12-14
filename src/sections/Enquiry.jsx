@@ -9,7 +9,7 @@ const EASE = [0.23, 1, 0.32, 1];
 // what the visitor wants, and what the button says for it
 export const INTENTS = [
   ["viewing", "Book a viewing", "Request a viewing"],
-  ["prices", "Get the price list", "Send me the price list"],
+  ["prices", "Get a quote", "Get a quote"],
   ["plans", "Get the floor plans", "Send me the floor plans"],
   ["invest", "Ask about investing", "Send my question"],
 ];
@@ -193,7 +193,7 @@ export default function Enquiry({ agent, name, units = [], pick = "Unit type", d
             Speak to an agent
           </h2>
           <p className="mt-6 max-w-[40ch] text-paper/80">
-            For viewings of the dress-up units, price lists, floor plans and availability at {name}. Every enquiry is answered by the licensed agents below.
+            For viewings of the dress-up units, quotes, floor plans and availability at {name}. Every enquiry is answered by the licensed agents below.
           </p>
 
           {/* the agents' credentials, set out like the licence card they are */}

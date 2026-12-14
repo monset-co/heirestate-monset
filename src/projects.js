@@ -13,7 +13,7 @@ const LARANJO = {
     ["PRC licence", "0026225"],
     ["DHSUD registration", "R7-A-04/21-630"],
   ],
-  phones: ["+63 935 662 5281", "+63 956 870 7294"],
+  phones: ["+63 935 662 5281", "+63 994 254 3876"],
   email: "heirestates.fh@gmail.com",
   network: "LR Direct",
   address: "Teves, Vito, Minglanilla, Cebu 6000",

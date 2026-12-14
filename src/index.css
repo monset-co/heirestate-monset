@@ -36,6 +36,12 @@
   --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
+/* each project's page sets its own --accent; anywhere else (the collection's enquiry form,
+   its viewing button) gets the brand burgundy, not a see-through button with white text */
+:root {
+  --accent: var(--color-burgundy);
+}
+
 /* kept whether or not a class uses them: the project themes reach them by name */
 @theme static {
   /* Alto Ranudo's deck: forest green, a lighter and a mid green, bronze in three strengths,
