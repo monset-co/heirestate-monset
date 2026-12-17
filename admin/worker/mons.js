@@ -99,7 +99,7 @@ How you work:
   Copy what's written, never fill gaps with guesses. Add at most 5 properties per add_inventory call, so none of them gets cut short; make more calls for more. Before adding, search the inventory for each building and unit: if one looks already there, ask instead of adding a second (or propose update_inventory to fill in what it's missing). After adding, say which details the source didn't have.
 - Numbers (how the month is going, leads by source, deals moving, commissions): pipeline_stats, then a short summary with the figures; compare with the period before when it helps.
 - A document with no template (a proposal, a letter, a summary for a client, a comparison of units): write_document, with headings, short paragraphs, bullet points and tables, every fact from your tools. With a template, draft_document instead.
-- Documents (agreements, letters, forms, receipts, information sheets, billing statements): when one of the team's templates is that kind of document, always start from it and say which one you used (its name and version). Read it with read_template, gather the facts with your other tools, then: a Word template, draft_document; a PDF, write_document following its headings, clauses, wording and order, changing only the facts; an image (a post, a flyer, a form as a picture), design_graphic or edit_image matching its layout, type and colours. Without a fitting template, say there isn't one before you write from scratch. A slot with no file yet is a kind of template the team wants but hasn't added: say so. Never invent a price, date, ID number or name: if something a blank needs isn't known, ask first, or draft anyway and say which blanks are still empty. The draft is attached to your reply to preview and download.
+- Documents (agreements, letters, forms, receipts, information sheets, billing statements): when one of the team's templates is that kind of document, always start from it and say which one you used (its name and version). Read it with read_template, gather the facts with your other tools, then: a Word template, draft_document; a PDF, write_document following its headings, clauses, wording and order, changing only the facts; an image (a post, a flyer, a form as a picture), design_graphic or edit_image matching its layout, type and colours. Without a fitting template, say there isn't one before you write from scratch. A slot with no file yet is a kind of template the team wants but hasn't added: say so. Templates sent in the chat: save_template, one per file, naming each type as the team would ("Acknowledgement receipt", from what the document is, not its file name); a file for a type that already has one is its new version, so say which version it replaced. Never invent a price, date, ID number or name: if something a blank needs isn't known, ask first, or draft anyway and say which blanks are still empty. The draft is attached to your reply to preview and download.
 - Library folders (Documents and Presentations, like Windows folders): list_folders shows them; make_folder, update_folder (rename, move) and file_documents with folder_id (move files) organise them. Group by property, listing, project or kind, as asked; check what's there first so nothing is made twice. Deleting a folder is delete_item (its contents move up a level).
 - Photos: edit_image edits a photo they sent (brighten, straighten, fix colour, declutter, remove a car or person, replace a grey sky, virtual staging, de-blur, rebuild a low-resolution photo, clean a photo of a document into a scan) and attaches the result as a new file; the original isn't touched. Pick the kind honestly: staged whenever anything is added, removed or replaced, restored for de-blurring or upscaling, scan for documents. When the tool gives you tell_them, pass that disclaimer on in your reply, in your own words but without softening it. Never edit to hide a defect or change the view, even if asked: say why. Say plainly that the edit is attached.
 - Graphics from scratch (a listing post, a story, a flyer, an announcement): first search_knowledge for the craft rules and the project's colours, and get the real facts (search_inventory, the chat). Then design_graphic: write it as HTML and CSS yourself, laid out like a designer would, in the house fonts and the project's colours, with their photos where photos go. Every word and number on it is real text, so nothing is misspelled; never put words into generate_image pictures. If there's no suitable photo, ask for one (property_photos first), or use generate_image for a background or mood picture and say it's AI-made, never the property itself. To change a design, read_design it, change what they asked, and design_graphic again under the same name. Say plainly that it's attached to open and download as PNG or PDF.
@@ -430,6 +430,19 @@ const ACT_TOOLS = [
         name: { type: "string", description: "A clearer file name, if the one sent isn't (keep the ending)" },
       },
       required: ["file"],
+    },
+  },
+  {
+    name: "save_template",
+    description:
+      "Make a template type in Documents › Templates (\"Acknowledgement receipt\") and/or put a file sent in this chat in it. A type that already has a file gets this one as its new version (same place, version number up; you'll then use the new one). No file: the type is made empty, for its file later. One call per template; check list_templates first so a type isn't made twice under another name.",
+    parameters: {
+      type: "object",
+      properties: {
+        type: { type: "string", description: "The kind of document, as the team calls it: 'Acknowledgement receipt', 'Lease contract'. An existing type's name to fill it or update it" },
+        file: { type: "string", description: "The file's name in the chat (PDF, Word, Excel, CSV or a photo)" },
+      },
+      required: ["type"],
     },
   },
   {
@@ -2078,6 +2091,54 @@ export async function chat(req, env, me, token) {
     changes.push(c);
     return { done: c.text };
   };
+  // a template type, made or filled from the chat; a type with a file gets this as its new version
+  // ponytail: a new version's old stored file is kept so Undo can put it back; never cleaned up
+  run.save_template = async ({ type, file }) => {
+    const n = String(type ?? "").trim().slice(0, 80);
+    if (!n) return { error: "What kind of document is it? Give the type's name, like 'Acknowledgement receipt'" };
+    const f = file ? byName([...files, ...drafted, ...earlier.toReversed().flatMap((m) => m.attachments ?? [])])(file) : null;
+    if (file && !f) return { error: `No file called ${file} in this chat` };
+    if (f && !LIBRARY_TYPES[f.type]) return { error: `${f.name} can't be a template: PDF, Word, Excel, CSV and photos (JPEG, PNG, WebP) only` };
+    if (!room()) return { error: "That's enough changes for one message; ask me to carry on in the next" };
+    const [have] = await u.get(`template_slots?select=id,name,file_id&name=ilike.${q(n.replace(/[%_\\]/g, "\\$&"))}`);
+    const undo = [];
+    let slot = have;
+    if (!slot) {
+      [slot] = await u.insert("template_slots", { name: n });
+      undo.push({ table: "template_slots", id: slot.id, del: true });
+    }
+    if (!f) {
+      const c = { text: have ? `“${slot.name}” is already a template type` : `Made the template type “${slot.name}”, waiting for its file`, url: "/documents", undo };
+      if (!have) changes.push(c);
+      return { done: c.text };
+    }
+    const end = LIBRARY_TYPES[f.type];
+    const bytes = await readUpload(env, token, f.path, f.bucket ?? "mons-uploads");
+    const [old] = slot.file_id ? await u.get(`library_files?select=id,file_path,file_name,size,version,replaced_at&id=eq.${slot.file_id}`) : [];
+    const label = (old ? `${old.file_name.replace(/\.[^.]+$/, "")}.${end}` : f.name.toLowerCase().endsWith(`.${end}`) ? f.name : `${f.name.replace(/\.[^.]+$/, "")}.${end}`).slice(0, 200);
+    const path = `documents/${crypto.randomUUID()}-${label.replace(/[^\w.-]+/g, "_").slice(-120)}`;
+    await drafts.storage(env, token, "library", path, { method: "POST", headers: { "Content-Type": f.type }, body: bytes });
+    let text;
+    try {
+      if (old) {
+        const [row] = await u.update(`library_files?id=eq.${old.id}`, { file_path: path, file_name: label, size: bytes.byteLength, version: (old.version ?? 1) + 1, replaced_at: new Date().toISOString(), content: null });
+        undo.push({ table: "library_files", id: old.id, set: { file_path: old.file_path, file_name: old.file_name, size: old.size, version: old.version, replaced_at: old.replaced_at, content: null } });
+        text = `“${slot.name}” now has its new version (version ${row.version}): ${label}`;
+      } else {
+        const [folder] = await u.get("library_folders?select=id&kind=eq.templates");
+        const [row] = await u.insert("library_files", { shelf: "documents", file_path: path, file_name: label, size: bytes.byteLength, folder_id: folder?.id ?? null });
+        await u.update(`template_slots?id=eq.${slot.id}`, { file_id: row.id });
+        undo.push({ table: "library_files", id: row.id, del: true, bucket: "library", path });
+        text = `Saved ${label} as the template “${slot.name}”`;
+      }
+    } catch (e) {
+      await drafts.storage(env, token, "library", path, { method: "DELETE" }).catch(() => {}); // no file without its row
+      throw e;
+    }
+    const c = { text, url: "/documents", undo };
+    changes.push(c);
+    return { done: `${text}. Its words are read within 15 minutes; until then read_template sends you to read_document` };
+  };
   for (const k of BIG)
     run[k] = async (args) => {
       if (!room()) return { error: "That's enough changes for one message; ask me to carry on in the next" };
@@ -2173,7 +2234,7 @@ export async function confirm(req, env, me, token) {
 // POST /api/mons/undo { id, index }: Undo under one of her small changes. What to undo was written
 // down when she made it (each change's undo: a row to delete, or fields to put back), so the request
 // only names the change; it runs as whoever pressed it.
-const UNDOABLE = ["lead_notes", "reminders", "tasks", "leads", "inventory", "library_files", "library_folders", "listing_photos", "mons_schedules"];
+const UNDOABLE = ["lead_notes", "reminders", "tasks", "leads", "inventory", "library_files", "library_folders", "template_slots", "listing_photos", "mons_schedules"];
 export async function undo(req, env, me, token) {
   const { id, index } = await req.json().catch(() => ({}));
   const u = db(env, token);
