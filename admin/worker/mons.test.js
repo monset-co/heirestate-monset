@@ -109,3 +109,41 @@ test("a deck reads as its slides' words, in slide order", async () => {
   const deck = zipSync({ "ppt/slides/slide10.xml": strToU8("<a:t>Last</a:t>"), "ppt/slides/slide2.xml": strToU8("<a:t>Price &amp; terms</a:t><a:t>₱5M</a:t>") });
   assert.equal(pptxText(deck), "[slide 1]\nPrice & terms ₱5M\n[slide 2]\nLast");
 });
+
+test("a reply cut off at the length limit carries on where it stopped, and an action that never came is a problem", async () => {
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    sent.push(JSON.parse(init.body));
+    const cut = sent.length === 1;
+    return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: cut ? "Here are the folders: The Wave, Al" : "to Ranudo." }] }, finishReason: cut ? "MAX_TOKENS" : "STOP" }] }));
+  };
+  const usage = { tokens: 0 };
+  const trail = [];
+  const reply = await answer({ GEMINI_API_KEY: "k", MONS_MODEL: "m" }, { system: "s", contents: [{ role: "user", parts: [{ text: "go" }] }], run: {}, usage, trail });
+  assert.equal(reply, "Here are the folders: The Wave, Alto Ranudo.");
+  assert.equal(usage.cut, 1);
+  assert.match(sent[1].contents.at(-1).parts[0].text, /Carry on exactly where you stopped/);
+  assert.equal(trail[0].failed, "cut off at the length limit");
+
+  // cut off before a word or an action, twice (the retry too): it's recorded, not a silent "sorry"
+  globalThis.fetch = async () => new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [] }, finishReason: "MAX_TOKENS" }] }));
+  let tries = 0;
+  globalThis.fetch = async () => (tries++, new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [] }, finishReason: "MAX_TOKENS" }] })));
+  await assert.rejects(answer({ GEMINI_API_KEY: "k", MONS_MODEL: "m" }, { system: "s", contents: [{ role: "user", parts: [{ text: "go" }] }], run: {}, usage: { tokens: 0 } }), /MAX_TOKENS/);
+  assert.equal(tries, 2, "the one retry, then it gives up");
+});
+
+test("a long task keeps a step to save her progress, then the last to sum up", async () => {
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: sent.at(-1).tool_config ? [{ text: "Batch 1 done. Say carry on for the next batch." }] : [{ functionCall: { name: "look", args: {} } }] }, finishReason: "STOP" }] }));
+  };
+  const usage = { tokens: 0 };
+  const reply = await answer({ GEMINI_API_KEY: "k", MONS_MODEL: "m" }, { system: "s", contents: [{ role: "user", parts: [{ text: "go" }] }], run: { look: async () => ({ ok: true }) }, usage });
+  assert.match(reply, /carry on/);
+  const said = (b) => b.contents.at(-1).parts.map((p) => p.text ?? "").join(" ");
+  assert.match(said(sent.at(-2)), /One step left/);
+  assert.match(said(sent.at(-1)), /last lookup/);
+  assert.equal(usage.out_of_rounds, undefined, "she summed up instead of asking for more");
+});

@@ -353,6 +353,8 @@ export default {
     // Mons' schedules (repeating reminders, reports, checks) and Recently deleted, emptied after 30 days
     ctx.waitUntil(schedules.run(env, controller.scheduledTime).catch((e) => console.error("mons schedules", e)));
     ctx.waitUntil(schedules.emptyBin(env).catch((e) => console.error("bin", e)));
+    // Mons' workspace notes a day after their last change, and problems after 30 days
+    ctx.waitUntil(mons.sweep(env).catch((e) => console.error("mons sweep", e)));
     // the bell keeps two months
     ctx.waitUntil(db(env).remove(`notifications?created_at=lt.${new Date(Date.now() - 60 * 864e5).toISOString()}`).catch((e) => console.error("bell", e)));
   },

@@ -381,4 +381,15 @@ await fails(() => stranger("insert into template_slots (name) values ('Sneaky')"
 await admin("delete from library_files where id = $1", [rapa.id]);
 assert.equal((await admin("select file_id from template_slots where name = 'RAPA'"))[0].file_id, null, "the slot stays, empty");
 
+// Mons' problems and workspace: each person's own
+await db.exec("insert into mons_errors (email, stage, error) values ('agent@example.com', 'thinking', 'Too many subrequests.')");
+assert.equal((await admin("select count(*)::int n from mons_errors"))[0].n, 0, "nobody reads another's problems");
+assert.equal((await agent("select count(*)::int n from mons_errors"))[0].n, 1);
+await fails(() => agent("insert into mons_errors (email, error) values ('agent@example.com', 'x')"), /row-level security/);
+await agent("insert into mons_workspace (name, body) values ('plan', 'step 1')");
+await agent("insert into mons_workspace (name, body) values ('plan', 'step 2') on conflict (email, name) do update set body = excluded.body");
+assert.equal((await agent("select body from mons_workspace"))[0].body, "step 2");
+assert.equal((await admin("select count(*)::int n from mons_workspace"))[0].n, 0, "a workspace is its owner's alone");
+await fails(() => admin("insert into mons_workspace (email, name) values ('agent@example.com', 'sneaky')"), /row-level security/);
+
 });

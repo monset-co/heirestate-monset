@@ -101,6 +101,8 @@ How you work:
 - A document with no template (a proposal, a letter, a summary for a client, a comparison of units): write_document, with headings, short paragraphs, bullet points and tables, every fact from your tools. With a template, draft_document instead.
 - Documents (agreements, letters, forms, receipts, information sheets, billing statements): when one of the team's templates is that kind of document, always start from it and say which one you used (its name and version). Read it with read_template, gather the facts with your other tools, then: a Word template, draft_document; a PDF, write_document following its headings, clauses, wording and order, changing only the facts; an image (a post, a flyer, a form as a picture), design_graphic or edit_image matching its layout, type and colours. Without a fitting template, say there isn't one before you write from scratch. A slot with no file yet is a kind of template the team wants but hasn't added: say so. Templates sent in the chat: save_template, one per file, naming each type as the team would ("Acknowledgement receipt", from what the document is, not its file name); a file for a type that already has one is its new version, so say which version it replaced. Never invent a price, date, ID number or name: if something a blank needs isn't known, ask first, or draft anyway and say which blanks are still empty. The draft is attached to your reply to preview and download.
 - Library folders (Documents and Presentations, like Windows folders): list_folders shows them; make_folder, update_folder (rename, move) and file_documents with folder_id (move files) organise them. Group by property, listing, project or kind, as asked; check what's there first so nothing is made twice. Deleting a folder is delete_item (its contents move up a level).
+- Big tasks (many files or records, many steps, anything that may not fit in one message): work in batches. One message has room for about ${ROUNDS - 2} steps of tool calls and ${WRITES} changes, so a batch is at most ${ROUNDS - 4} steps and 20 changes. First write the plan to your workspace (note 'plan': the batches, and the ids each covers), do one batch, mark it done in the plan, and answer: what this batch did, how many batches are left, and end with "Say carry on for the next batch." On "carry on", read the plan first and do the next batch the same way. Never start a batch you can't finish in the message. When the last batch is done, say so and delete the plan.
+- When a step fails, or they ask what went wrong (or give a problem number): what_went_wrong, then explain it simply, say whether anything was left half done, and offer the easiest way to finish.
 - Photos: edit_image edits a photo they sent (brighten, straighten, fix colour, declutter, remove a car or person, replace a grey sky, virtual staging, de-blur, rebuild a low-resolution photo, clean a photo of a document into a scan) and attaches the result as a new file; the original isn't touched. Pick the kind honestly: staged whenever anything is added, removed or replaced, restored for de-blurring or upscaling, scan for documents. When the tool gives you tell_them, pass that disclaimer on in your reply, in your own words but without softening it. Never edit to hide a defect or change the view, even if asked: say why. Say plainly that the edit is attached.
 - Graphics from scratch (a listing post, a story, a flyer, an announcement): first search_knowledge for the craft rules and the project's colours, and get the real facts (search_inventory, the chat). Then design_graphic: write it as HTML and CSS yourself, laid out like a designer would, in the house fonts and the project's colours, with their photos where photos go. Every word and number on it is real text, so nothing is misspelled; never put words into generate_image pictures. If there's no suitable photo, ask for one (property_photos first), or use generate_image for a background or mood picture and say it's AI-made, never the property itself. To change a design, read_design it, change what they asked, and design_graphic again under the same name. Say plainly that it's attached to open and download as PNG or PDF.
 - Slides (a property presentation, a project deck, a client pitch): plan the deck first, 6 to 14 slides: a cover, then what the client needs (overview, location and what's near, the unit types with floor areas and prices, amenities, payment terms and financing, a photo gallery, the developer, next steps and the agent's contact). Get every fact from your tools: search_inventory, search_listings, the Library's brochures and price lists (search_documents, read_document), search_knowledge; research_web for what's around it, the developer and the area, and say where outside facts came from on the slide or in your reply. Photos: property_photos for the property's own (its listing and the team's), photos in this chat, and if there aren't enough, ask the agent to send some before you make it, or use generate_image only for mood backgrounds (said to be AI-made). search_knowledge for the house design rules and the project's colours, then make_slides. Never invent a price, size, amenity or date: leave it off and say what's missing.
@@ -1236,6 +1238,25 @@ const TOOLS = [
     description: "The Library's folders (Documents and Presentations, like Windows folders, inside one another): each with its id, path, what's in it and the property or listing it's for. Use before moving files or organising.",
     parameters: { type: "object", properties: { shelf: { type: "string", enum: ["documents", "presentations"] } } },
   },
+  {
+    name: "what_went_wrong",
+    description: "The problems you hit lately in this person's chats (newest first): when, at which step, the kind of problem in plain words, what to do about it, which tools ran before it, and the technical error. Use when they ask what went wrong, why you failed or got stuck, or mention a problem number.",
+    parameters: { type: "object", properties: { id: { type: "integer", description: "A problem number, if they gave one" } } },
+  },
+  {
+    name: "workspace",
+    description:
+      "Your scratch space for a big task, private to the person you're talking to and kept between messages: the plan, what's done and what's left, lists of ids, data you worked out, a draft in progress. Named notes of plain text (Markdown, CSV, JSON). Everything in it is wiped 24 hours after it was last changed; delete it yourself when the task is done.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["list", "read", "write", "append", "delete"], description: "write replaces the note; append adds to its end; delete with name '*' clears it all" },
+        name: { type: "string", description: "The note's name, e.g. 'plan', 'folders-progress.md'" },
+        text: { type: "string" },
+      },
+      required: ["action"],
+    },
+  },
 ];
 
 const manilaDate = (d = new Date()) => d.toLocaleDateString("en-CA", { timeZone: TZ });
@@ -1404,6 +1425,55 @@ function tools(env, token, team) {
       } catch (e) {
         return { error: e.status ? e.message : "The calendar couldn't be read just now" };
       }
+    },
+    // this person's own problems (row-level security), explained
+    async what_went_wrong({ id }) {
+      const rows = await u.get(`mons_errors?select=id,at,stage,error,question,detail${Number.isInteger(id) ? `&id=eq.${id}` : ""}&order=at.desc&limit=5`);
+      if (!rows.length) return { note: Number.isInteger(id) ? `There's no problem #${id} of yours` : "No problems recorded in your chats in the last 30 days." };
+      return {
+        problems: rows.map((r) => {
+          const k = problemKind({ message: r.error });
+          const failed = (r.detail?.tools ?? []).filter((t) => t.failed || t.error);
+          return {
+            id: r.id,
+            when: new Date(r.at).toLocaleString("en-PH", { timeZone: TZ, dateStyle: "medium", timeStyle: "short" }),
+            asked: r.question,
+            step: r.stage,
+            kind: k.short,
+            what_to_do: k.fix,
+            took_seconds: Math.round((r.detail?.ms ?? 0) / 1000),
+            tools_used: (r.detail?.tools ?? []).filter((t) => t.ms != null).length,
+            ...(failed.length && { tools_that_failed: failed.slice(-5) }),
+            changes_made_before: r.detail?.changes ?? 0,
+            technical: r.error.split("\n").slice(0, 3).join(" | ").slice(0, 400),
+          };
+        }),
+        note: "Explain it in plain words: what happened, whether anything was left half done (check changes_made_before), and the simplest way to get the task done now.",
+      };
+    },
+    // her notes for a long task: the asker's own (row-level security), wiped by the cron after 24 hours
+    async workspace({ action, name, text }) {
+      const n = String(name ?? "").trim().slice(0, 100);
+      const at = `mons_workspace?name=eq.${q(n)}`;
+      if (action === "list") {
+        const rows = await u.get("mons_workspace?select=name,updated_at,body&order=updated_at.desc");
+        return rows.length ? { notes: rows.map((r) => ({ name: r.name, characters: r.body.length, changed: r.updated_at })) } : { note: "Your workspace is empty." };
+      }
+      if (!n) return { error: "Which note? Give its name" };
+      if (action === "read") {
+        const [r] = await u.get(`${at}&select=body,updated_at`);
+        return r ? { name: n, text: r.body.slice(0, 60000), ...(r.body.length > 60000 && { note: "Cut at 60,000 characters" }) } : { error: `No note called ${n}: list shows what's there` };
+      }
+      if (action === "delete") {
+        await u.remove(n === "*" ? "mons_workspace?name=not.is.null" : at);
+        return { done: n === "*" ? "Workspace cleared" : `Deleted ${n}` };
+      }
+      if (action !== "write" && action !== "append") return { error: "action: list, read, write, append or delete" };
+      let body = String(text ?? "");
+      if (action === "append") body = `${(await u.get(`${at}&select=body`))[0]?.body ?? ""}${body.startsWith("\n") ? "" : "\n"}${body}`;
+      if (body.length > 200000) return { error: "That note would be over 200,000 characters: split it into another note" };
+      await u.upsert("mons_workspace", { name: n, body, updated_at: new Date().toISOString() });
+      return { done: `Saved ${n} (${body.length} characters)` };
     },
     async list_folders({ shelf }) {
       const all = await u.get(`library_folders?select=id,shelf,name,kind,parent_id,inventory_id,listing_id${["documents", "presentations"].includes(shelf) ? `&shelf=eq.${shelf}` : ""}`);
@@ -1768,17 +1838,19 @@ export async function gemini(env, body, model = env.MONS_MODEL) {
 
 // The talk: ask, let her call tools until she has an answer, return her words.
 // usage.tokens adds up what each round cost, even if a later round fails.
-export async function answer(env, { system, contents, run, usage = { tokens: 0 }, stopped = null }) {
+export async function answer(env, { system, contents, run, usage = { tokens: 0 }, stopped = null, trail = null }) {
   const body = (c, last) => ({
     system_instruction: { parts: [{ text: system }] },
     contents: c,
     tools: [{ functionDeclarations: [...TOOLS, ...ACT_TOOLS] }],
     // the last round: no more tools, so she sums up what she found instead of being cut off
     ...(last && { tool_config: { function_calling_config: { mode: "NONE" } } }),
-    // room for a full listing's details in a tool call (4,096 made her cut them short); she's
-    // charged only for what she writes. Low thinking: a secretary's lookups, not a proof.
-    generationConfig: { maxOutputTokens: 16384, thinkingConfig: { thinkingLevel: "low" } },
+    // her thinking counts toward this too, and a big task's thinking ran past 16,384 and cut her off
+    // mid-reply; Flash's ceiling. She's charged only for what she writes. Low thinking: a
+    // secretary's lookups, not a proof.
+    generationConfig: { maxOutputTokens: 65536, thinkingConfig: { thinkingLevel: "low" } },
   });
+  let carried = ""; // a reply cut off at the length limit, continued in the next round
   for (let round = 0; round < ROUNDS; round++) {
     // Stop pressed: end here, before the next step; what's done so far is still saved with her reply
     // (not before the first: nothing has run yet, and each check is a request against the Worker's limit)
@@ -1787,6 +1859,9 @@ export async function answer(env, { system, contents, run, usage = { tokens: 0 }
       return "";
     }
     const last = round === ROUNDS - 1;
+    // one step before the end: kept for saving where she's got to, so the next batch can pick it up
+    if (round === ROUNDS - 2 && round > 0)
+      contents.at(-1).parts.push({ text: "[One step left before you must answer. Don't start anything new: if this is a bigger task, use it to save your progress to your workspace (what's done, what's next).]" });
     // said with the last tool results (same turn), so the turns still alternate
     if (last && round > 0)
       contents.at(-1).parts.push({ text: "[That's your last lookup for this message. Answer now with what you found, and say plainly what you didn't get to, so they can ask you to carry on.]" });
@@ -1804,19 +1879,42 @@ export async function answer(env, { system, contents, run, usage = { tokens: 0 }
     const content = out.candidates?.[0]?.content;
     const parts = content?.parts ?? [];
     const calls = parts.filter((p) => p.functionCall);
-    if (!calls.length || last) return parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim() || "Sorry, I lost my train of thought there. Could you ask me again?";
+    const cut = out.candidates?.[0]?.finishReason === "MAX_TOKENS";
+    if (cut) {
+      usage.cut = (usage.cut ?? 0) + 1;
+      trail?.push({ tool: "(her reply)", failed: "cut off at the length limit" });
+    }
+    const words = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("");
+    // cut off mid-reply (no action in it): she carries on from where she stopped, next round
+    if (cut && !calls.length && !words.trim() && !carried) throw new Error("MAX_TOKENS: her reply ran past its length limit before she wrote anything");
+    if (cut && !calls.length && !last) {
+      carried += words;
+      contents.push(content?.parts?.length ? content : { role: "model", parts: [{ text: words || "…" }] });
+      contents.push({ role: "user", parts: [{ text: "[You were cut off at the length limit. Carry on exactly where you stopped, without repeating anything; keep it shorter.]" }] });
+      continue;
+    }
+    if (!calls.length || last) {
+      if (last && calls.length) usage.out_of_rounds = true; // she wanted more steps than one message has
+      const reply = (carried + words).trim();
+      if (!reply && cut) throw new Error("MAX_TOKENS: her reply ran past its length limit before she wrote anything");
+      return reply || "Sorry, I lost my train of thought there. Could you ask me again?";
+    }
     contents.push(content); // as sent, with its thought signatures, which Gemini needs back
     const extra = []; // what a tool hands her to look at (read_document): parts after the results
     const results = await Promise.all(
       // every call gets an answer (Gemini expects one each); past CALLS in a round, it's a "not now"
       calls.map(async ({ functionCall: { id, name, args } }, i) => {
         let result;
+        const t0 = Date.now();
         try {
           result = i >= CALLS ? { error: `Too many lookups at once: do this one in your next step` } : run[name] ? await run[name](args ?? {}) : { error: `No tool ${name}` };
         } catch (e) {
           console.error("mons tool", name, e);
-          result = { error: e.said ? e.message : "That didn't work" };
+          // what failed goes to her (so she can work around it) and to the trail (for what_went_wrong)
+          result = { error: e.said ? e.message : `That didn't work (${String(e.message).slice(0, 160)})` };
+          if (!e.said) trail?.push({ tool: name, error: String(e.message).slice(0, 300) });
         }
+        trail?.push({ tool: name, ms: Date.now() - t0, ...(result?.error && { failed: String(result.error).slice(0, 160) }) });
         if (result?.attach) {
           extra.push(...result.attach);
           result = { ...result, attach: undefined };
@@ -1833,7 +1931,7 @@ export async function answer(env, { system, contents, run, usage = { tokens: 0 }
 
 // POST /api/mons { text }: save what they wrote, answer it, save the answer. The page shows both
 // through realtime, so other people in the chat see them too.
-export async function chat(req, env, me, token) {
+async function chatInner(req, env, me, token, trace) {
   if (!env.GEMINI_API_KEY) return json({ error: "Mons isn't set up yet (GEMINI_API_KEY)" }, 501);
   const { text, attachments: sent, private: alone, page: at, run: runId } = await req.json().catch(() => ({}));
   // their private chat, or the team's; and the admin page they asked from (a path, nothing more)
@@ -1859,6 +1957,7 @@ export async function chat(req, env, me, token) {
     u.get("settings?select=value&key=eq.mons_monthly_tokens"),
   ]);
   const [mine] = await u.insert("mons_messages", { body: said || `Sent ${files.map((f) => f.name).join(", ")}`, attachments: files, thread });
+  Object.assign(trace, { mine, thread, said, stage: "reading the files sent" });
   // the month's cap: past it she says so instead of answering, until the 1st or a higher cap
   if (Number(used) >= monthlyCap(cap?.value)) {
     const [hers] = await db(env).insert("mons_messages", {
@@ -1905,13 +2004,16 @@ export async function chat(req, env, me, token) {
   const changes = [];
   const proposals = [];
   const drafted = []; // documents she made this time, attached to her reply
+  Object.assign(trace, { changes, proposals, drafted, stage: "thinking and using her tools" });
   const act = actions(env, token, me, team);
   const run = tools(env, token, team);
   let writes = 0;
-  const room = () => writes < WRITES && ++writes; // taken when a write starts: calls made together can't all slip under it
+  // taken when a write starts: calls made together can't all slip under it. Out of room, her
+  // reply gets a Carry on button (usage.out_of_writes).
+  const room = () => (writes < WRITES ? ++writes : ((usage.out_of_writes = true), false));
   for (const k of SMALL)
     run[k] = async (args) => {
-      if (!room()) return { error: "That's enough changes for one message; ask me to carry on in the next" };
+      if (!room()) return { error: "That's all the changes one message has room for. Save your progress to your workspace, say what's done and what's left, and ask them to carry on" };
       const c = [await act[k](args)].flat(); // add_inventory gives a line per listing
       changes.push(...c);
       return { done: c.map((x) => x.text).join("; ") };
@@ -2023,7 +2125,7 @@ export async function chat(req, env, me, token) {
     const picked = (Array.isArray(names) ? names : [names]).map((n) => photo(n));
     const missing = (Array.isArray(names) ? names : [names]).filter((_, i) => !picked[i]);
     if (missing.length) return { error: `No photo called ${missing.join(", ")} in this chat. The photos here: ${photos.map((p) => p.name).join(", ") || "none"}` };
-    if (!room()) return { error: "That's enough changes for one message; ask me to carry on in the next" };
+    if (!room()) return { error: "That's all the changes one message has room for. Save your progress to your workspace, say what's done and what's left, and ask them to carry on" };
     const before = await u.get(`listing_photos?select=id&listing_id=eq.${l.id}`);
     const added = await copyPhotos(env, token, u, l.id, picked);
     if (!added) return { error: "None of those could go on: photos must be JPEG, PNG or WebP, up to 8 MB" };
@@ -2035,7 +2137,7 @@ export async function chat(req, env, me, token) {
   // an edited copy of a Word file, attached; saved beside the original only when asked
   run.edit_document = async ({ id, edits, file_name, save, clean }) => {
     if (drafted.length >= 3) return { error: "That's enough files for one message; ask me for the next one after" };
-    if (save && !room()) return { error: "That's enough changes for one message; ask me to carry on in the next" };
+    if (save && !room()) return { error: "That's all the changes one message has room for. Save your progress to your workspace, say what's done and what's left, and ask them to carry on" };
     const d = await drafts.edit(env, token, u, { id, edits, file_name, clean: !!clean });
     const missed = d.made.filter((m) => !m.times && !m.not_marked).map((m) => m.find);
     if (!d.made.some((m) => m.times)) return { error: d.made.some((m) => m.not_marked) ? "Those words sit beside a tab, line break or field, so they can't be marked as tracked changes. Offer a clean edit (clean: true) instead" : "None of those words are in the file as written. read_document it and copy the words exactly, one paragraph at a time" };
@@ -2069,7 +2171,7 @@ export async function chat(req, env, me, token) {
     const known = await docTags(env);
     const bad = (tags ?? []).filter((t) => !known.includes(t));
     if (bad.length) return { error: `${bad.join(", ")} isn't a tag` };
-    if (!room()) return { error: "That's enough changes for one message; ask me to carry on in the next" };
+    if (!room()) return { error: "That's all the changes one message has room for. Save your progress to your workspace, say what's done and what's left, and ask them to carry on" };
     const where = link.inventory_id ? await act.listing(link.inventory_id) : (await u.get(`listings?select=id,title&id=eq.${link.listing_id}`))[0];
     if (!where) return { error: `There's no listing #${link.listing_id}` };
     let label = String(name ?? "").trim() || f.name;
@@ -2099,7 +2201,7 @@ export async function chat(req, env, me, token) {
     const f = file ? byName([...files, ...drafted, ...earlier.toReversed().flatMap((m) => m.attachments ?? [])])(file) : null;
     if (file && !f) return { error: `No file called ${file} in this chat` };
     if (f && !LIBRARY_TYPES[f.type]) return { error: `${f.name} can't be a template: PDF, Word, Excel, CSV and photos (JPEG, PNG, WebP) only` };
-    if (!room()) return { error: "That's enough changes for one message; ask me to carry on in the next" };
+    if (!room()) return { error: "That's all the changes one message has room for. Save your progress to your workspace, say what's done and what's left, and ask them to carry on" };
     const [have] = await u.get(`template_slots?select=id,name,file_id&name=ilike.${q(n.replace(/[%_\\]/g, "\\$&"))}`);
     const undo = [];
     let slot = have;
@@ -2141,7 +2243,7 @@ export async function chat(req, env, me, token) {
   };
   for (const k of BIG)
     run[k] = async (args) => {
-      if (!room()) return { error: "That's enough changes for one message; ask me to carry on in the next" };
+      if (!room()) return { error: "That's all the changes one message has room for. Save your progress to your workspace, say what's done and what's left, and ask them to carry on" };
       const p = await propose(k, args, act);
       proposals.push({ kind: k, args, ...p, state: "pending" });
       return { waiting_for_confirm: p.summary };
@@ -2155,15 +2257,16 @@ export async function chat(req, env, me, token) {
     ? async () => (await db(env).get(`mons_stops?select=run&run=eq.${runId}&email=eq.${q(me.email)}`).catch(() => [])).length > 0
     : null;
   try {
-    reply = await answer(env, { system: persona({ team, tags: await docTags(env), templates: await templateList(env) }), contents, run, usage, stopped });
+    reply = await answer(env, { system: persona({ team, tags: await docTags(env), templates: await templateList(env) }), contents, run, usage, stopped, trail: trace.tools });
     if (usage.stopped) reply = changes.length || proposals.length || drafted.length ? "Stopped. Here's what I'd already done:" : "Stopped.";
   } catch (e) {
     console.error("mons", e);
     // the reason, short, so a failure that only some people get can be told apart from Google being down
     // only the kind of failure goes in the shared chat; the details stay in the Worker's log
-    const why = /location is not supported/i.test(e.message) ? "Google refused the server region this went through" : (String(e.message).match(/^Gemini \d+/)?.[0] ?? "no answer from Gemini");
-    reply = `${changes.length ? "I made the changes below, then lost my connection before I could finish. Please check them." : "I'm sorry, I couldn't reach my thinking just now. Please try again in a moment."}\n\n(${why})`;
+    const id = await logProblem(env, me.email, trace, e);
+    reply = `${changes.length ? "I made the changes below, then lost my connection before I could finish. Please check them." : "I'm sorry, I couldn't finish that. Please try again in a moment."}\n\n(${problemKind(e).short}${id ? `; problem #${id}: ask me “what went wrong?”` : ""})`;
   }
+  trace.stage = "saving her reply";
   const row = { author: me.email, thread, from_mons: true, body: reply.slice(0, 20000), changes, proposals, attachments: drafted, tokens: usage.tokens, usage: { ...usage, tokens: undefined } };
   let hers;
   try {
@@ -2173,6 +2276,77 @@ export async function chat(req, env, me, token) {
     [hers] = await db(env).insert("mons_messages", { author: me.email, thread, from_mons: true, body: row.body, changes, proposals, attachments: drafted, tokens: usage.tokens });
   }
   return json({ messages: [mine, hers] });
+}
+
+// ── when something goes wrong ──────────────────────────────────────────────────────────────────
+// Every failure is kept in mons_errors (the step it was at, the error, the tools that ran and how
+// long they took), so "what went wrong?" has an answer instead of a bare "Something went wrong".
+// Known kinds, in plain words, with what to do about them; the first that matches.
+const PROBLEMS = [
+  [/MAX_TOKENS/, "my reply ran past its length limit", "I tried to do or say too much in one go. Ask for a smaller part of it, or let me plan it in my workspace and work through it in parts."],
+  [/too many subrequests/i, "too many steps for one message", "The task needed more lookups and saves than one message is allowed. Split it: ask for part of it, then say “carry on”, or let me keep a plan in my workspace and work through it in parts."],
+  [/exceeded (the )?cpu|cpu time limit|worker exceeded/i, "too much work for one message", "Reading or building big files took more processing than one message is allowed. Send fewer or smaller files at once, or split the task."],
+  [/location is not supported/i, "Google refused the server region", "A passing problem on Google's side with where the request came from. Trying again usually works."],
+  [/Gemini 429|RESOURCE_EXHAUSTED|quota/i, "Google's limit was reached", "Too many requests to Google at once, or the API key's quota is used up. Wait a minute and try again; if it keeps happening, the key's quota needs raising in Google AI Studio."],
+  [/Gemini 5\d\d|overloaded|UNAVAILABLE|deadline/i, "Google was busy", "Google's servers were overloaded or slow. Try again in a minute."],
+  [/Gemini 400|INVALID_ARGUMENT|request payload size/i, "the request to Google was refused", "Usually a file too big or of a kind Google won't take, or too much in one message. Send fewer files, or smaller ones."],
+  [/Gemini 40[13]|API key/i, "the Google key was refused", "The GEMINI_API_KEY is wrong or switched off: an admin needs to check it."],
+  [/storage \d+|Payload too large|413/i, "a file couldn't be stored or read", "A file was too big or missing from storage. Try the file again, or a smaller one."],
+  [/JWT|401|403|row-level security|permission/i, "a sign-in or permission problem", "The sign-in ran out or that wasn't allowed for this account. Reload the admin and try again."],
+  [/network|fetch failed|connection|ECONNRESET|timed? ?out/i, "a connection dropped", "A connection to Google or the database dropped. Trying again usually works."],
+];
+export const problemKind = (e) => {
+  const m = String(e?.message ?? e);
+  const hit = PROBLEMS.find(([re]) => re.test(m));
+  return hit ? { short: hit[1], fix: hit[2] } : { short: "an unexpected error", fix: "Not one of the known kinds: the details below are for whoever looks after the admin." };
+};
+
+// kept with the Worker's own key (the asker's rights may be what failed); its id, or null if even
+// this can't be saved (then only the Worker's logs have it)
+async function logProblem(env, email, trace, e) {
+  console.error("mons problem", trace.stage, e);
+  try {
+    const [row] = await db(env).insert("mons_errors", {
+      email,
+      stage: String(trace.stage ?? "starting").slice(0, 80),
+      error: String(e?.stack ?? e?.message ?? e).slice(0, 4000),
+      question: String(trace.said ?? "").slice(0, 500),
+      detail: { ms: Date.now() - trace.started, tools: (trace.tools ?? []).slice(-60), changes: (trace.changes ?? []).length, thread: trace.thread ? "private" : "team" },
+    });
+    return row.id;
+  } catch (err) {
+    console.error("mons problem not saved", err);
+    return null;
+  }
+}
+
+// the cron's tidy-up: workspace notes a day after their last change, problems after 30 days
+export async function sweep(env) {
+  const s = db(env);
+  const ago = (ms) => q(new Date(Date.now() - ms).toISOString());
+  await s.remove(`mons_workspace?updated_at=lt.${ago(DAY_MS)}`);
+  await s.remove(`mons_errors?at=lt.${ago(30 * DAY_MS)}`);
+}
+
+// POST /api/mons: a message to Mons. Whatever fails, it's kept and answered in the chat, with what
+// she'd already done, instead of the Worker's bare "Something went wrong".
+export async function chat(req, env, me, token) {
+  const trace = { started: Date.now(), tools: [], stage: "starting" };
+  try {
+    return await chatInner(req, env, me, token, trace);
+  } catch (e) {
+    const id = await logProblem(env, me.email, trace, e);
+    const kind = problemKind(e);
+    const body = `${trace.changes?.length ? "I made the changes below, then hit a problem and couldn't finish. Please check them." : "I hit a problem and couldn't finish that."} (${kind.short} while ${trace.stage}${id ? `; problem #${id}: ask me “what went wrong?”` : ""})`;
+    if (trace.mine)
+      try {
+        const [hers] = await db(env).insert("mons_messages", { author: me.email, thread: trace.thread, from_mons: true, body, changes: trace.changes ?? [], proposals: trace.proposals ?? [], attachments: trace.drafted ?? [] });
+        return json({ messages: [trace.mine, hers] });
+      } catch (err) {
+        console.error("mons problem reply", err);
+      }
+    return json({ error: body }, 500);
+  }
 }
 
 // POST /api/mons/stop { run }: Stop pressed while she works on the question with that id (made by

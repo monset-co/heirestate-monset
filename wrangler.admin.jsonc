@@ -17,6 +17,9 @@
   "main": "admin/worker/index.js",
   "workers_dev": false,
   "preview_urls": false,
+  // the Worker's logs kept and searchable (Cloudflare > Workers > heirestates-admin > Logs), so a
+  // failure can be looked at after the fact, not only while someone watches `wrangler tail`
+  "observability": { "enabled": true },
   "routes": [{ "pattern": "admin.heirestates.com", "custom_domain": true }],
   "assets": {
     "directory": "dist/admin",

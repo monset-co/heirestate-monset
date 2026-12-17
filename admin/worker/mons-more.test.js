@@ -1,7 +1,7 @@
 // the pieces added with undo, booking changes, website drafts and fresh Word files
 import test from "node:test";
 import assert from "node:assert/strict";
-import { booking, draftListing, undo } from "./mons.js";
+import { booking, draftListing, problemKind, undo } from "./mons.js";
 import { newDocxXml } from "./drafts.js";
 import { deckPptx } from "../src/pptx.js";
 import { unzipSync, strFromU8 } from "fflate";
@@ -106,4 +106,12 @@ test("an Undo stopped partway finishes on the next press, without redoing what i
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test("a failure is told in plain words, with what to do", () => {
+  assert.equal(problemKind(new Error("Too many subrequests.")).short, "too many steps for one message");
+  assert.equal(problemKind(new Error("Gemini 503: The model is overloaded")).short, "Google was busy");
+  assert.equal(problemKind(new Error("Gemini 429: RESOURCE_EXHAUSTED")).short, "Google's limit was reached");
+  assert.equal(problemKind(new Error("Worker exceeded CPU time limit.")).short, "too much work for one message");
+  assert.equal(problemKind(new Error("something odd")).short, "an unexpected error");
 });

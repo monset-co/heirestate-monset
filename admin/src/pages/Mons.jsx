@@ -248,7 +248,7 @@ const kfmt = new Intl.NumberFormat("en-PH", { notation: "compact", maximumFracti
 function Cost({ u, total }) {
   const cached = u.prompt ? Math.round((u.cached / u.prompt) * 100) : 0;
   const tools = Object.entries(u.tools ?? {}).map(([k, v]) => `${k} ${kfmt.format(v)} chars`);
-  const detail = [`Read ${u.prompt.toLocaleString("en-PH")} (${cached}% cached)`, `wrote ${u.output.toLocaleString("en-PH")}`, `thought ${u.thoughts.toLocaleString("en-PH")}`, `${u.rounds} round${u.rounds > 1 ? "s" : ""}`, ...tools].join(" · ");
+  const detail = [`Read ${u.prompt.toLocaleString("en-PH")} (${cached}% cached)`, `wrote ${u.output.toLocaleString("en-PH")}`, `thought ${u.thoughts.toLocaleString("en-PH")}`, `${u.rounds} round${u.rounds > 1 ? "s" : ""}`, u.cut && `cut off ${u.cut}× and carried on`, u.out_of_rounds && "ran out of steps for one message", ...tools].filter(Boolean).join(" · ");
   return (
     <span className="tabular-nums" title={detail}>
       {" "}
@@ -523,8 +523,10 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
         {!msgs ? (
           <SkeletonRows n={3} />
         ) : (
-          msgs.map((m) => {
+          msgs.map((m, k) => {
             const mine = !m.from_mons && m.author === me?.email;
+            // her latest reply, with a batch left to do: one tap sends her on to the next
+            const more = m.from_mons && k === msgs.length - 1 && (m.usage?.out_of_rounds || m.usage?.out_of_writes || /carry on/i.test(String(m.body).slice(-240)));
             return (
               <li key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
                 <div
@@ -603,6 +605,11 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
                   {m.proposals?.map((p, i) => (
                     <Proposal key={i} p={p} onAnswer={(ok) => decide(m.id, i, ok)} />
                   ))}
+                  {more && (
+                    <button type="button" className={`${btnGhost} mt-2 !px-3 !py-1.5 pointer-coarse:!py-2.5 !text-xs`} disabled={!!busy} onClick={() => send(null, "Carry on with the next batch.", false)}>
+                      Carry on
+                    </button>
+                  )}
                   <p className={`mt-1 text-right text-[0.7rem] ${mine ? "text-cream/60" : "text-muted"}`}>
                     {m.from_mons ? "Mons" : mine ? "You" : (people[m.author] ?? String(m.author ?? "").split("@")[0])} ·{" "}
                     <time dateTime={m.created_at} title={when(m.created_at)}>
