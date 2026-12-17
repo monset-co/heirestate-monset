@@ -373,6 +373,12 @@ const [lease] = await admin("insert into library_files (shelf, file_path, file_n
 const [rapa] = await admin("insert into library_files (shelf, file_path, file_name, folder_id) values ('documents', 'documents/folder-test-rapa.pdf', 'RAPA.pdf', $1) returning id", [tpl.id]);
 await admin("select delete_library_folder($1)", [inner.id]);
 assert.equal((await admin("select folder_id from library_files where id = $1", [lease.id]))[0].folder_id, outer.id, "the file moved up");
-assert.deepEqual((await admin("select id from library_templates")).map((r) => r.id), [rapa.id], "only Templates' files are templates");
+// template slots: each kind holds one file; a slot can wait empty; a file gone empties its slot
+await admin("insert into template_slots (name, file_id) values ('RAPA', $1), ('Billing statement', null)", [rapa.id]);
+assert.deepEqual((await admin("select slot, id from library_templates order by slot")).map((r) => [r.slot, r.id]), [["Billing statement", null], ["RAPA", rapa.id]]);
+await fails(() => admin("insert into template_slots (name) values ('RAPA')"), /duplicate key/);
+await fails(() => stranger("insert into template_slots (name) values ('Sneaky')"), /row-level security/);
+await admin("delete from library_files where id = $1", [rapa.id]);
+assert.equal((await admin("select file_id from template_slots where name = 'RAPA'"))[0].file_id, null, "the slot stays, empty");
 
 });

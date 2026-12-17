@@ -232,10 +232,12 @@ async function template(env, token, u, id) {
 // her tools
 // the Templates folder in Documents (library_templates: it and the folders inside it). A template
 // swapped for a new version keeps its id, so this is always the latest.
+// each slot (a kind of document: "Acknowledgement receipt") with its file, or none yet
 export async function listTemplates(u) {
-  const rows = await u.get("library_templates?select=id,file_name,subfolder,version,replaced_at&order=subfolder,file_name&limit=200");
-  if (!rows.length) return { note: "The Templates folder in Documents is empty. Ask the team to add their templates there." };
-  return rows.map((r) => ({ ...r, fill: /\.docx$/i.test(r.file_name) ? "draft_document" : "write_document, following it" }));
+  const rows = await u.get("library_templates?select=slot_id,slot,id,file_name,version,replaced_at&order=slot&limit=200");
+  if (!rows.length) return { note: "There are no templates yet: the team adds them in Documents › Templates." };
+  const how = (n) => (/\.docx$/i.test(n) ? "draft_document" : /\.(jpe?g|png|webp)$/i.test(n) ? "look at it with read_template, then design_graphic or edit_image to match it" : "write_document, following it");
+  return rows.map((r) => (r.id ? { ...r, fill: how(r.file_name) } : { slot_id: r.slot_id, slot: r.slot, note: "No file in this slot yet" }));
 }
 
 export async function readTemplate(env, token, u, id) {

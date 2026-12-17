@@ -154,6 +154,11 @@ function Place({ to, peek, className, children }) {
 // A shelf's folders as Windows has them: inside one another, Templates first, then A to Z.
 const FILE_DRAG = "application/x-library-file";
 const byName = (a, b) => (b.kind === "templates") - (a.kind === "templates") || a.name.localeCompare(b.name, "en", { numeric: true, sensitivity: "base" });
+// a template type named after its file: "acknowledgment-receipt.pdf" is "Acknowledgment receipt"
+const slotName = (file) => {
+  const n = file.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim() || file;
+  return (n[0].toUpperCase() + n.slice(1)).slice(0, 80);
+};
 // the folders from the top down to this one
 const pathTo = (byId, id) => {
   const p = [];
@@ -257,6 +262,48 @@ export default function Library({ shelf }) {
   const [dropOn, setDropOn] = useState(null); // the folder a file is dragged over
   const swapper = useRef(null);
   const swapping = useRef(null); // the template a new version is being picked for
+  // template slots (Documents only): each kind of template and the file that's its latest version
+  const [slots, setSlots] = useState(null);
+  const templatesId = folders.find((d) => d.kind === "templates")?.id ?? null;
+  const filler = useRef(null); // the picker for an empty slot's file
+  const filling = useRef(null); // the slot it's for
+  useEffect(() => {
+    if (shelf !== "documents") return setSlots(null);
+    let live = true;
+    run(supabase.from("template_slots").select("id, name, file_id")).then((r) => live && setSlots(r), (e) => live && setError(e.message));
+    return () => (live = false);
+  }, [shelf]);
+
+  async function newSlot() {
+    const typed = await ask({ title: "New template type", body: "A kind of document the team drafts from, like “Acknowledgement receipt”. Add its file after, or leave it empty for now.", input: { placeholder: "e.g. Reservation agreement" }, yes: "Add" });
+    if (!typed?.trim()) return;
+    try {
+      const row = await run(supabase.from("template_slots").insert({ name: typed.trim().slice(0, 80) }).select().single());
+      setSlots((ss) => [...(ss ?? []), row]);
+    } catch (err) {
+      setError(/duplicate|unique/i.test(err.message) ? `There's already a “${typed.trim()}” template` : err.message);
+    }
+  }
+
+  async function renameSlot(t) {
+    const typed = await ask({ title: "Rename template type", body: `Now: ${t.name}`, input: { placeholder: t.name }, yes: "Rename" });
+    if (!typed?.trim()) return;
+    try {
+      const row = await run(supabase.from("template_slots").update({ name: typed.trim().slice(0, 80) }).eq("id", t.id).select().single());
+      setSlots((ss) => ss.map((x) => (x.id === t.id ? row : x)));
+    } catch (err) {
+      setError(/duplicate|unique/i.test(err.message) ? `There's already a “${typed.trim()}” template` : err.message);
+    }
+  }
+
+  // the type goes; its file stays in Templates, loose
+  function removeSlot(t) {
+    deleteWithUndo(`Template type “${t.name}” removed${t.file_id ? ". Its file stays in Templates" : ""}`, {
+      hide: () => setSlots((ss) => ss.filter((x) => x.id !== t.id)),
+      restore: () => setSlots((ss) => [...ss, t]),
+      commit: () => run(supabase.from("template_slots").delete().eq("id", t.id)),
+    });
+  }
 
   useEffect(() => {
     setFiles(null);
@@ -338,7 +385,19 @@ export default function Library({ shelf }) {
     }
   }
 
-  async function upload(list, folderId = here) {
+  // a file put straight into Templates takes a slot: the one picked (an empty one being filled), or
+  // a new one named after the file
+  async function slotFor(row, slotId) {
+    try {
+      const pick = slotId ? supabase.from("template_slots").update({ file_id: row.id }).eq("id", slotId) : supabase.from("template_slots").insert({ name: slotName(row.file_name), file_id: row.id });
+      const made = await run(pick.select().single()).catch(() => run(supabase.from("template_slots").insert({ name: `${slotName(row.file_name)} (${row.id})`.slice(0, 80), file_id: row.id }).select().single()));
+      setSlots((ss) => [...(ss ?? []).filter((x) => x.id !== made.id), made]);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function upload(list, folderId = here, slotId = null) {
     let files = [...list]; // a copy: the picker's list empties as soon as it's reset
     setError("");
     // a name already on the shelf is asked about once, so a file isn't added twice by mistake
@@ -363,6 +422,7 @@ export default function Library({ shelf }) {
         const row = await addToLibrary(shelf, file, { folder_id: folderId, ...linkOf(folderById, folderId) });
         setFiles((fs) => [row, ...(fs ?? [])]);
         added.push(row);
+        if (folderId && folderId === templatesId) await slotFor(row, slotId);
       } catch (err) {
         failed.push(err.message);
       }
@@ -555,6 +615,11 @@ export default function Library({ shelf }) {
             <Play className="size-3.5" aria-hidden /> Present
           </button>
         )}
+        {atTemplates && !slotted.has(f.id) && (
+          <button type="button" onClick={() => slotFor(f)} className={`${btnGhost} px-3 py-1.5 text-xs`} title="Make it a template type of its own, named after the file">
+            <LayoutTemplate className="size-3.5" aria-hidden /> Give it a type
+          </button>
+        )}
         {inTemplates(f.folder_id) && (
           <button type="button" onClick={() => ((swapping.current = f), swapper.current.click())} className={`${btnGhost} px-3 py-1.5 text-xs`} title="Swap in the updated version: it keeps its name and place, and Mons uses the new one">
             <RefreshCw className="size-3.5" aria-hidden /> New version
@@ -632,6 +697,9 @@ export default function Library({ shelf }) {
     );
   };
   const atName = trail.at(-1)?.name ?? s.title;
+  // in Templates itself, not searching: the types show first, files with a type aren't shown twice
+  const atTemplates = !!(here && here === templatesId && !filtering && slots && files);
+  const slotted = new Set((slots ?? []).map((t) => t.file_id).filter(Boolean));
 
   return (
     <div
@@ -736,11 +804,69 @@ export default function Library({ shelf }) {
               </span>
             ))}
           </nav>
+          {atTemplates && (
+            <button type="button" onClick={newSlot} className={`${btnGhost} shrink-0 px-3`}>
+              <LayoutTemplate className="size-4" aria-hidden /> New template type
+            </button>
+          )}
           <button type="button" onClick={() => setMaking(true)} className={`${btnGhost} shrink-0 px-3`}>
             <FolderPlus className="size-4" aria-hidden /> New folder
           </button>
         </div>
-        <div className={card}>
+        {/* Templates: each kind of document and its current file. Mons drafts from these. */}
+        {atTemplates && (
+          <div className={card}>
+            {!slots.length ? (
+              <Empty>No template types yet. Drop the templates in the bin above (each becomes its own type), or add a type with New template type.</Empty>
+            ) : (
+              <ul className="divide-y divide-line">
+                {[...slots].sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" })).map((t) => {
+                  const f = t.file_id && files.find((x) => x.id === t.file_id);
+                  const Icon = f ? (ICON[kindOf(f.file_name)] ?? ICON.pdf) : LayoutTemplate;
+                  return (
+                    <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+                      <Icon className={`size-5 shrink-0 ${f ? "text-muted" : "text-line"}`} aria-hidden />
+                      <div className="min-w-0 flex-1 basis-48">
+                        <span className="block font-medium text-fg">{t.name}:</span>
+                        {f ? (
+                          <button type="button" onClick={() => view(f)} className="block max-w-full truncate text-left text-sm text-charcoal hover:underline">
+                            {f.file_name} <span className="text-xs text-muted">· {f.version > 1 ? `version ${f.version}, updated ${ago(f.replaced_at)}` : `added ${ago(f.created_at)}`}</span>
+                          </button>
+                        ) : (
+                          <span className="block text-sm text-muted">No file yet</span>
+                        )}
+                      </div>
+                      <span className="flex items-center gap-1 max-sm:w-full max-sm:justify-end">
+                        {f ? (
+                          <>
+                            <button type="button" onClick={() => ((swapping.current = f), swapper.current.click())} className={`${btnGhost} px-3 py-1.5 text-xs`} title="Swap in the updated version: Mons uses it from then on">
+                              <RefreshCw className="size-3.5" aria-hidden /> New version
+                            </button>
+                            <button type="button" onClick={() => download(f)} className={small} aria-label={`Download ${f.file_name}`}>
+                              <Download className="size-4" />
+                            </button>
+                          </>
+                        ) : (
+                          <button type="button" onClick={() => ((filling.current = t), filler.current.click())} className={`${btnGhost} px-3 py-1.5 text-xs`}>
+                            <ArrowDownToLine className="size-3.5" aria-hidden /> Add file
+                          </button>
+                        )}
+                        <button type="button" onClick={() => renameSlot(t)} className={small} aria-label={`Rename template type ${t.name}`}>
+                          <Pencil className="size-4" />
+                        </button>
+                        <button type="button" onClick={() => removeSlot(t)} className={`${small} hover:text-danger`} aria-label={`Remove template type ${t.name}`}>
+                          <Trash2 className="size-4" />
+                        </button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+        {atTemplates && (loose?.some((f) => !slotted.has(f.id)) || subfolders.length > 0) && <p className="-mb-2 text-xs text-muted">Also in Templates, not given a type yet</p>}
+        {!(atTemplates && !loose?.some((f) => !slotted.has(f.id)) && !subfolders.length) && <div className={card}>
           {!shown ? (
             error ? (
               <Empty>
@@ -778,10 +904,10 @@ export default function Library({ shelf }) {
                   </details>
                 </li>
               ))}
-              <Live>{loose.map(fileRow)}</Live>
+              <Live>{(atTemplates ? loose.filter((f) => !slotted.has(f.id)) : loose).map(fileRow)}</Live>
             </ul>
           )}
-        </div>
+        </div>}
         {placeHits.length > 0 && (
           <div className="-mt-1 grid gap-1.5">
             <p className="text-xs text-muted">Properties and listings that match</p>
@@ -812,6 +938,7 @@ export default function Library({ shelf }) {
       {over && <div aria-hidden className="pointer-events-none absolute -inset-3 z-20 rounded-2xl ring-2 ring-gold/40" />}
       {open && <Viewer {...open} onClose={() => setOpen(null)} />}
       {peeking}
+      <input ref={filler} type="file" hidden accept={s.types.map((t) => `.${t}`).join(",")} onChange={(e) => (e.target.files[0] && upload([e.target.files[0]], templatesId, filling.current.id), (e.target.value = ""))} />
       <input ref={swapper} type="file" hidden accept={s.types.map((t) => `.${t}`).join(",")} onChange={(e) => (e.target.files[0] && replace(swapping.current, e.target.files[0]), (e.target.value = ""))} />
       <Modal open={making} onClose={() => setMaking(false)} title={`New folder in ${atName}`}>
         {making && <NewFolder shelf={shelf} parent={here} onMade={(d) => (setFolders((ds) => [...ds, d]), setMaking(false), toast(`Folder “${d.name}” made`))} />}
