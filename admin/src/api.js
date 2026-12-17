@@ -15,6 +15,6 @@ export async function api(path, body) {
     throw new Error("You seem to be offline. Try again once you're connected.");
   }
   const out = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(out.error ?? `Request failed (${r.status})`), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(out.error ?? `Request failed (${r.status})`), { status: r.status, more: !!out.more });
   return out;
 }

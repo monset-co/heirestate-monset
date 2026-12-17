@@ -2,7 +2,7 @@
 // reaches a card or the database (mons.js term, clean)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actions, answer, cleanDesign, placePhotos, term } from "./mons.js";
+import { actions, answer, cleanDesign, placePhotos, steps, term } from "./mons.js";
 
 test("term keeps a search inside its PostgREST filter", () => {
   assert.equal(term("Ana Cruz"), "Ana Cruz");
@@ -146,4 +146,22 @@ test("a long task keeps a step to save her progress, then the last to sum up", a
   assert.match(said(sent.at(-2)), /One step left/);
   assert.match(said(sent.at(-1)), /last lookup/);
   assert.equal(usage.out_of_rounds, undefined, "she summed up instead of asking for more");
+});
+
+test("short of the server's room for outbound calls, she sums up early instead of failing", async () => {
+  const sent = [];
+  const room = { n: 0, budget: 30, plan: null };
+  globalThis.fetch = async (url, init) => {
+    room.n++; // each Gemini call is one outbound call
+    sent.push(JSON.parse(init.body));
+    const parts = sent.at(-1).tool_config ? [{ text: "Batch done. Say carry on for the next batch." }] : [{ functionCall: { name: "look", args: {} } }, { functionCall: { name: "look", args: {} } }];
+    return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts }, finishReason: "STOP" }] }));
+  };
+  const usage = { tokens: 0 };
+  const look = async () => ((room.n += 3), { ok: true }); // a tool's own reads and writes
+  const reply = await steps.run(room, () => answer({ GEMINI_API_KEY: "k", MONS_MODEL: "m" }, { system: "s", contents: [{ role: "user", parts: [{ text: "go" }] }], run: { look }, usage }));
+  assert.match(reply, /carry on/);
+  assert.equal(usage.out_of_steps, true);
+  assert.ok(sent.length < 12, "it ended before its 12 rounds");
+  assert.ok(room.n <= room.budget, `stayed inside the room (${room.n} of ${room.budget})`);
 });

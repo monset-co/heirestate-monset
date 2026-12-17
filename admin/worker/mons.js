@@ -5,6 +5,7 @@
 // Small changes (notes, reminders, tasks, ticking them off, hot/warm/cold) she makes herself and
 // lists under her reply; bigger ones (a stage, the agent, a booking) she proposes, and someone
 // presses Confirm (POST /api/mons/confirm).
+import { AsyncLocalStorage } from "node:async_hooks";
 import { db, headers } from "./supabase.js";
 import { nextRun } from "./schedules.js";
 import * as google from "./google.js";
@@ -14,6 +15,31 @@ import * as knowledge from "./knowledge.js";
 import * as drafts from "./drafts.js";
 import { WISHES, matches, tidyMobile } from "../src/match.js";
 import { TAGS } from "../src/doctags.js";
+
+// ── one message's outbound calls ───────────────────────────────────────────────────────────────
+// Cloudflare caps the requests one Worker run may send (every database read or write, every
+// Gemini call): past it, every request fails, saving her reply included. Each message counts its
+// own (AsyncLocalStorage: messages from two people at once don't mix), and she wraps up while
+// there's still room to save. MONS_SUBREQUESTS: Cloudflare's cap for the plan (Free 50, Paid 1,000).
+export const steps = new AsyncLocalStorage();
+const KEEP = 8; // kept for her summing-up round and saving her reply
+const STEP_COST = 4; // what one tool call may send, at most, as a rule
+export const stepsLeft = () => {
+  const s = steps.getStore();
+  return s ? s.budget - s.n : Infinity;
+};
+function countCalls() {
+  if (globalThis.fetch.counted) return;
+  const real = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    (...a) => {
+      const s = steps.getStore();
+      if (s) s.n++;
+      return real(...a);
+    },
+    { counted: true }
+  );
+}
 
 // the team's Library tags (doc_tags, editable in the admin), kept a minute per Worker; the built-in
 // list if the table can't be read
@@ -101,7 +127,7 @@ How you work:
 - A document with no template (a proposal, a letter, a summary for a client, a comparison of units): write_document, with headings, short paragraphs, bullet points and tables, every fact from your tools. With a template, draft_document instead.
 - Documents (agreements, letters, forms, receipts, information sheets, billing statements): when one of the team's templates is that kind of document, always start from it and say which one you used (its name and version). Read it with read_template, gather the facts with your other tools, then: a Word template, draft_document; a PDF, write_document following its headings, clauses, wording and order, changing only the facts; an image (a post, a flyer, a form as a picture), design_graphic or edit_image matching its layout, type and colours. Without a fitting template, say there isn't one before you write from scratch. A slot with no file yet is a kind of template the team wants but hasn't added: say so. Templates sent in the chat: save_template, one per file, naming each type as the team would ("Acknowledgement receipt", from what the document is, not its file name); a file for a type that already has one is its new version, so say which version it replaced. Never invent a price, date, ID number or name: if something a blank needs isn't known, ask first, or draft anyway and say which blanks are still empty. The draft is attached to your reply to preview and download.
 - Library folders (Documents and Presentations, like Windows folders): list_folders shows them; make_folder, update_folder (rename, move) and file_documents with folder_id (move files) organise them. Group by property, listing, project or kind, as asked; check what's there first so nothing is made twice. Deleting a folder is delete_item (its contents move up a level).
-- Big tasks (many files or records, many steps, anything that may not fit in one message): work in batches. One message has room for about ${ROUNDS - 2} steps of tool calls and ${WRITES} changes, so a batch is at most ${ROUNDS - 4} steps and 20 changes. First write the plan to your workspace (note 'plan': the batches, and the ids each covers), do one batch, mark it done in the plan, and answer: what this batch did, how many batches are left, and end with "Say carry on for the next batch." On "carry on", read the plan first and do the next batch the same way. Never start a batch you can't finish in the message. When the last batch is done, say so and delete the plan.
+- Big tasks (many files or records, many steps, anything that may not fit in one message): work in batches. One message has room for about ${ROUNDS - 2} steps of tool calls and ${WRITES} changes, so a batch is at most ${ROUNDS - 4} steps and 20 changes. First write the plan to your workspace (note 'plan': the batches, and the ids each covers), do one batch, mark it done in the plan, and answer: what this batch did, how many batches are left, and end with "Say carry on for the next batch." On "carry on", read the plan first and do the next batch the same way. Never start a batch you can't finish in the message. When the last batch is done, say so and delete the plan. Only a big task gets a plan: while one is in use, the page carries on to the next batch by itself, up to 1,000,000 tokens for the task, then asks them before going on; a small question never needs a plan. A message may end sooner than its steps when the server's room for it runs low: then you're told, and the same wrap-up applies.
 - When a step fails, or they ask what went wrong (or give a problem number): what_went_wrong, then explain it simply, say whether anything was left half done, and offer the easiest way to finish.
 - Photos: edit_image edits a photo they sent (brighten, straighten, fix colour, declutter, remove a car or person, replace a grey sky, virtual staging, de-blur, rebuild a low-resolution photo, clean a photo of a document into a scan) and attaches the result as a new file; the original isn't touched. Pick the kind honestly: staged whenever anything is added, removed or replaced, restored for de-blurring or upscaling, scan for documents. When the tool gives you tell_them, pass that disclaimer on in your reply, in your own words but without softening it. Never edit to hide a defect or change the view, even if asked: say why. Say plainly that the edit is attached.
 - Graphics from scratch (a listing post, a story, a flyer, an announcement): first search_knowledge for the craft rules and the project's colours, and get the real facts (search_inventory, the chat). Then design_graphic: write it as HTML and CSS yourself, laid out like a designer would, in the house fonts and the project's colours, with their photos where photos go. Every word and number on it is real text, so nothing is misspelled; never put words into generate_image pictures. If there's no suitable photo, ask for one (property_photos first), or use generate_image for a background or mood picture and say it's AI-made, never the property itself. To change a design, read_design it, change what they asked, and design_graphic again under the same name. Say plainly that it's attached to open and download as PNG or PDF.
@@ -1462,8 +1488,12 @@ function tools(env, token, team) {
       if (!n) return { error: "Which note? Give its name" };
       if (action === "read") {
         const [r] = await u.get(`${at}&select=body,updated_at`);
+        if (r && n === "plan" && steps.getStore()) steps.getStore().plan = true;
         return r ? { name: n, text: r.body.slice(0, 60000), ...(r.body.length > 60000 && { note: "Cut at 60,000 characters" }) } : { error: `No note called ${n}: list shows what's there` };
       }
+      // her plan in use makes this a big task (the page carries on by itself); deleted, it's over
+      const task = steps.getStore();
+      if (task && (n === "plan" || n === "*")) task.plan = action !== "delete";
       if (action === "delete") {
         await u.remove(n === "*" ? "mons_workspace?name=not.is.null" : at);
         return { done: n === "*" ? "Workspace cleared" : `Deleted ${n}` };
@@ -1851,6 +1881,7 @@ export async function answer(env, { system, contents, run, usage = { tokens: 0 }
     generationConfig: { maxOutputTokens: 65536, thinkingConfig: { thinkingLevel: "low" } },
   });
   let carried = ""; // a reply cut off at the length limit, continued in the next round
+  let warned = false; // told she has one step left
   for (let round = 0; round < ROUNDS; round++) {
     // Stop pressed: end here, before the next step; what's done so far is still saved with her reply
     // (not before the first: nothing has run yet, and each check is a request against the Worker's limit)
@@ -1858,10 +1889,15 @@ export async function answer(env, { system, contents, run, usage = { tokens: 0 }
       usage.stopped = true;
       return "";
     }
-    const last = round === ROUNDS - 1;
+    // the last round: the 12th, or sooner when the message's outbound calls run low
+    const short = round > 0 && stepsLeft() <= KEEP + STEP_COST;
+    const last = round === ROUNDS - 1 || short;
+    if (short && round < ROUNDS - 1) usage.out_of_steps = true;
     // one step before the end: kept for saving where she's got to, so the next batch can pick it up
-    if (round === ROUNDS - 2 && round > 0)
+    if (!last && round > 0 && !warned && (round === ROUNDS - 2 || stepsLeft() <= KEEP + 3 * STEP_COST)) {
+      warned = true;
       contents.at(-1).parts.push({ text: "[One step left before you must answer. Don't start anything new: if this is a bigger task, use it to save your progress to your workspace (what's done, what's next).]" });
+    }
     // said with the last tool results (same turn), so the turns still alternate
     if (last && round > 0)
       contents.at(-1).parts.push({ text: "[That's your last lookup for this message. Answer now with what you found, and say plainly what you didn't get to, so they can ask you to carry on.]" });
@@ -1901,13 +1937,16 @@ export async function answer(env, { system, contents, run, usage = { tokens: 0 }
     }
     contents.push(content); // as sent, with its thought signatures, which Gemini needs back
     const extra = []; // what a tool hands her to look at (read_document): parts after the results
+    // as many calls this round as the message's outbound calls leave room for (at least one)
+    const fits = Math.min(CALLS, Math.max(1, Math.floor((stepsLeft() - KEEP - 2) / STEP_COST)));
+    if (fits < calls.length && fits < CALLS) usage.out_of_steps = true;
     const results = await Promise.all(
       // every call gets an answer (Gemini expects one each); past CALLS in a round, it's a "not now"
       calls.map(async ({ functionCall: { id, name, args } }, i) => {
         let result;
         const t0 = Date.now();
         try {
-          result = i >= CALLS ? { error: `Too many lookups at once: do this one in your next step` } : run[name] ? await run[name](args ?? {}) : { error: `No tool ${name}` };
+          result = i >= fits ? { error: fits < CALLS ? "No room left in this message for this one: leave it for the next batch" : "Too many lookups at once: do this one in your next step" } : run[name] ? await run[name](args ?? {}) : { error: `No tool ${name}` };
         } catch (e) {
           console.error("mons tool", name, e);
           // what failed goes to her (so she can work around it) and to the trail (for what_went_wrong)
@@ -2258,6 +2297,7 @@ async function chatInner(req, env, me, token, trace) {
     : null;
   try {
     reply = await answer(env, { system: persona({ team, tags: await docTags(env), templates: await templateList(env) }), contents, run, usage, stopped, trail: trace.tools });
+    if (steps.getStore()?.plan) usage.big = true;
     if (usage.stopped) reply = changes.length || proposals.length || drafted.length ? "Stopped. Here's what I'd already done:" : "Stopped.";
   } catch (e) {
     console.error("mons", e);
@@ -2331,6 +2371,10 @@ export async function sweep(env) {
 // POST /api/mons: a message to Mons. Whatever fails, it's kept and answered in the chat, with what
 // she'd already done, instead of the Worker's bare "Something went wrong".
 export async function chat(req, env, me, token) {
+  countCalls();
+  return steps.run({ n: 0, budget: Number(env.MONS_SUBREQUESTS) || 50, plan: null }, () => chatGuarded(req, env, me, token));
+}
+async function chatGuarded(req, env, me, token) {
   const trace = { started: Date.now(), tools: [], stage: "starting" };
   try {
     return await chatInner(req, env, me, token, trace);
@@ -2345,7 +2389,9 @@ export async function chat(req, env, me, token) {
       } catch (err) {
         console.error("mons problem reply", err);
       }
-    return json({ error: body }, 500);
+    // out of outbound calls: nothing more can be saved, but it's a pause, not a failure; the page
+    // offers to carry on (more)
+    return json({ error: body, ...(/too many subrequests/i.test(String(e?.message)) && { more: true }) }, 500);
   }
 }
 

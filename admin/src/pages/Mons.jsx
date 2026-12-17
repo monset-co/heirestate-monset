@@ -280,6 +280,12 @@ function Typing({ stopping }) {
 }
 
 // alone: your private chat with her; page: the admin page it's asked from (the panel); onClose: the panel's ×
+// a big task's budget before she asks to go on, and what the page says to send her on
+const TASK_TOKENS = 1_000_000;
+const CARRY_ON = "Carry on with the next batch.";
+// her reply left work for another batch: she ran out of steps, changes or room, or said so
+const moreAfter = (m) => !!(m.usage?.out_of_rounds || m.usage?.out_of_writes || m.usage?.out_of_steps || /carry on/i.test(String(m.body).slice(-240)));
+
 export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   const me = useMe();
   const panel = !!onClose;
@@ -297,6 +303,10 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   const [viewing, setViewing] = useState(null); // { file, url }: a PDF, photo or CSV being looked at
   const [openProperty, propertyBox] = usePropertyPeek(setError); // an Inventory property opened from her reply, over the chat
   const [stopping, setStopping] = useState(false);
+  // a big task (she's working from a plan) carries on by itself, batch after batch, until it's done
+  // or has used TASK_TOKENS; then, or when a batch ran out of room, she asks (pause)
+  const spent = useRef(0); // tokens the task has used so far
+  const [pause, setPause] = useState(null); // { text, budget }: the question shown above the box
   const box = useRef(null); // the message box, focused to edit a message back into it
   const runId = useRef(null); // the question she's working on, so Stop names that one and no other
   const sentAt = useRef(0); // when the last question went: a Stop right after it is a double-click on Send
@@ -372,12 +382,15 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   }
 
   // withFiles: a starter button sends just its words; typed or dictated words go with the files
-  async function send(e, said = text, withFiles = said === text) {
+  async function send(e, said = text, withFiles = said === text, auto = false) {
     e?.preventDefault();
     const body = said.trim();
     const sending = withFiles ? files : [];
     if ((!body && !sending.length) || busy) return;
     rec.current?.abort(); // a late result would refill the box after it's cleared
+    if (!auto) spent.current = 0; // their own message: a new task, a fresh budget
+    let next = null; // the batch to send on to, once this one's done
+    setPause(null);
     setBusy(true);
     setStopping(false);
     setError("");
@@ -397,16 +410,44 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
       sentAt.current = Date.now();
       const { messages } = await api("mons", { text: body, attachments, private: alone, page, run: runId.current });
       setMsgs((l) => messages.reduce(merge, l ?? []));
+      const hers = messages.at(-1);
       // stopped: what they asked comes back into the box, to change and send again
-      if (messages.at(-1)?.usage?.stopped) setText((t) => t || body);
+      if (hers?.usage?.stopped) setText((t) => t || (auto ? "" : body));
+      // a big task with batches left: on to the next, until the budget's used, then ask
+      else if (hers?.usage?.big && moreAfter(hers)) {
+        spent.current += hers.tokens ?? 0;
+        if (spent.current < TASK_TOKENS) next = true;
+        else setPause({ budget: true, text: `This task has used ${spent.current.toLocaleString("en-PH")} tokens so far. Keep going for up to another ${TASK_TOKENS.toLocaleString("en-PH")}?` });
+      }
     } catch (err) {
-      setError(err.message);
-      setText(body);
-      setFiles(sending);
+      if (err.more) {
+        // out of room on the server mid-batch: a pause, not a failure. Her question is saved.
+        setPause({ text: "I ran out of room for that message before I could finish. Carry on from where I stopped?" });
+      } else {
+        setError(err.message);
+        if (!auto) {
+          setText(body);
+          setFiles(sending);
+        }
+      }
     }
     runId.current = null;
     setBusy(false);
     setStopping(false);
+    if (next) setQueued(true);
+  }
+  // the next batch goes once this one has settled (an effect: a fresh send, not busy any more)
+  const [queued, setQueued] = useState(false);
+  useEffect(() => {
+    if (!queued || busy) return;
+    setQueued(false);
+    send(null, CARRY_ON, false, true);
+  }, [queued, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // on from a pause: the budget question answered yes starts a fresh budget
+  function carryOn() {
+    if (pause?.budget) spent.current = 0;
+    send(null, CARRY_ON, false, true);
   }
 
   sendNow.current = send;
@@ -526,7 +567,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
           msgs.map((m, k) => {
             const mine = !m.from_mons && m.author === me?.email;
             // her latest reply, with a batch left to do: one tap sends her on to the next
-            const more = m.from_mons && k === msgs.length - 1 && (m.usage?.out_of_rounds || m.usage?.out_of_writes || /carry on/i.test(String(m.body).slice(-240)));
+            const more = m.from_mons && k === msgs.length - 1 && !pause && moreAfter(m);
             return (
               <li key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
                 <div
@@ -644,6 +685,18 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
 
       <div className="border-t border-line p-3">
         <ErrorNote error={error} />
+        {/* a pause, not an error: the batch ran out of room, or the task used its budget */}
+        {pause && !busy && (
+          <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-gold/40 bg-gold/10 px-3 py-2 text-sm text-fg">
+            <span className="min-w-0 flex-1 basis-56">{pause.text}</span>
+            <button type="button" className={`${btn} !px-3 !py-1.5 !text-xs`} onClick={carryOn}>
+              {pause.budget ? "Keep going" : "Carry on"}
+            </button>
+            <button type="button" className={`${btnGhost} !px-3 !py-1.5 !text-xs`} onClick={() => setPause(null)}>
+              Stop here
+            </button>
+          </div>
+        )}
         {panel && msgs?.length > 0 && !busy && !text && (
           <div className="mb-2 flex flex-wrap gap-1.5">
             {startersFor(page).map((s) => (
