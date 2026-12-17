@@ -362,4 +362,17 @@ await db.exec("insert into notifications (email, title, url) values ('agent@exam
 assert.deepEqual((await agent("select title from notifications")).map((r) => r.title), ["A task for you"]);
 assert.equal((await agent("update notifications set read_at = now() where email = 'heirestates.fh@gmail.com' returning id")).length, 0);
 
+// Library folders: Templates stays; a folder deleted hands what's in it up a level
+const [tpl] = await admin("select id from library_folders where kind = 'templates'");
+await fails(() => admin("delete from library_folders where id = $1", [tpl.id]), /can't be deleted/);
+await fails(() => admin("update library_folders set name = 'Old' where id = $1", [tpl.id]), /can't be renamed/);
+assert.equal((await stranger("select count(*)::int n from library_folders"))[0].n, 0, "only admins see folders");
+const [outer] = await admin("insert into library_folders (shelf, name) values ('documents', 'The Wave') returning id");
+const [inner] = await admin("insert into library_folders (shelf, name, parent_id) values ('documents', 'Leasing', $1) returning id", [outer.id]);
+const [lease] = await admin("insert into library_files (shelf, file_path, file_name, folder_id) values ('documents', 'documents/folder-test-lease.pdf', 'Lease.pdf', $1) returning id", [inner.id]);
+const [rapa] = await admin("insert into library_files (shelf, file_path, file_name, folder_id) values ('documents', 'documents/folder-test-rapa.pdf', 'RAPA.pdf', $1) returning id", [tpl.id]);
+await admin("select delete_library_folder($1)", [inner.id]);
+assert.equal((await admin("select folder_id from library_files where id = $1", [lease.id]))[0].folder_id, outer.id, "the file moved up");
+assert.deepEqual((await admin("select id from library_templates")).map((r) => r.id), [rapa.id], "only Templates' files are templates");
+
 });

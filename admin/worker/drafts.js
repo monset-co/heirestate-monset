@@ -230,12 +230,22 @@ async function template(env, token, u, id) {
 }
 
 // her tools
+// the Templates folder in Documents (library_templates: it and the folders inside it). A template
+// swapped for a new version keeps its id, so this is always the latest.
 export async function listTemplates(u) {
-  const rows = await u.get("library_files?select=id,file_name,created_at&shelf=eq.documents&file_name=ilike.*.docx&order=file_name&limit=100");
-  return rows.length ? rows : { note: "There are no Word (.docx) files in Documents yet. Upload a template with blanks typed like {{Client name}}." };
+  const rows = await u.get("library_templates?select=id,file_name,subfolder,version,replaced_at&order=subfolder,file_name&limit=200");
+  if (!rows.length) return { note: "The Templates folder in Documents is empty. Ask the team to add their templates there." };
+  return rows.map((r) => ({ ...r, fill: /\.docx$/i.test(r.file_name) ? "draft_document" : "write_document, following it" }));
 }
 
 export async function readTemplate(env, token, u, id) {
+  // a PDF or a scan can't be filled: its words (read by the cron) are the pattern to follow
+  if (!/^\d+$/.test(String(id))) throw Object.assign(new Error("Which template? I need its id from list_templates"), { said: true });
+  const [p] = await u.get(`library_templates?select=file_name,content,version&id=eq.${id}`);
+  if (p && !/\.docx$/i.test(p.file_name)) {
+    if (p.content == null) return { template: p.file_name, note: "Its words haven't been read yet: use read_document on it instead." };
+    return { template: p.file_name, version: p.version, note: "Not a Word file, so it has no blanks: follow its structure, clauses and wording with write_document, filling in the facts.", text: p.content.slice(0, 20000) };
+  }
   const { t, files } = await template(env, token, u, id);
   const words = wordsOf(files);
   const blanks = blanksIn(words);

@@ -2,7 +2,7 @@
 // shelf. Drop files anywhere on the page, or on the bin (which also opens the file picker when
 // clicked or tapped), and open them here: PDFs in the reader, or
 // presented full screen; CSVs as a table; Excel, Word and PowerPoint in Microsoft's viewer.
-import { ArrowDownToLine, Download, Folder, Pencil, Play, Search, SlidersHorizontal, Tag, Trash2 } from "lucide-react";
+import { ArrowDownToLine, ChevronRight, Download, Folder, FolderInput, FolderPlus, LayoutTemplate, Pencil, Play, RefreshCw, Search, SlidersHorizontal, Tag, Trash2 } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
@@ -17,7 +17,7 @@ export const BUCKET = "library";
 const MAX_MB = 1024;
 // a file with the property it's filed under, if any
 // (named, not *: a file's words, for search, can run to 300,000 characters)
-export const WITH_PROPERTY = "id, shelf, file_path, file_name, size, uploaded_by, created_at, tags, inventory_id, listing_id, inventory(id, type, building, location, source, rph_code, fh_code), listings(id, title)";
+export const WITH_PROPERTY = "id, shelf, file_path, file_name, size, uploaded_by, created_at, tags, folder_id, version, replaced_at, inventory_id, listing_id, inventory(id, type, building, location, source, rph_code, fh_code), listings(id, title)";
 export const propertyOf = (f) =>
   f.inventory
     ? { key: `i${f.inventory.id}`, name: [f.inventory.type, f.inventory.building ?? f.inventory.location].filter(Boolean).join(", ") || `Property #${f.inventory.id}`, to: `/inventory?open=${f.inventory.id}` }
@@ -150,6 +150,80 @@ function Place({ to, peek, className, children }) {
   );
 }
 
+// ── folders ─────────────────────────────────────────────────────────────────────────────────────
+// A shelf's folders as Windows has them: inside one another, Templates first, then A to Z.
+const FILE_DRAG = "application/x-library-file";
+const byName = (a, b) => (b.kind === "templates") - (a.kind === "templates") || a.name.localeCompare(b.name, "en", { numeric: true, sensitivity: "base" });
+// the folders from the top down to this one
+const pathTo = (byId, id) => {
+  const p = [];
+  for (let f = byId.get(id); f && p.length < 50; f = byId.get(f.parent_id)) p.unshift(f);
+  return p;
+};
+// the property or listing the nearest folder up is for, as library_files columns; {} when none
+const linkOf = (byId, id) => {
+  const f = pathTo(byId, id).reverse().find((x) => x.inventory_id || x.listing_id);
+  return f ? (f.inventory_id ? { inventory_id: f.inventory_id } : { listing_id: f.listing_id }) : {};
+};
+
+// a new folder where they are, optionally for one property or listing
+function NewFolder({ shelf, parent, onMade }) {
+  const [name, setName] = useState("");
+  const [where, setWhere] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      onMade(await run(supabase.from("library_folders").insert({ shelf, parent_id: parent, name: name.trim() || where?.name || "New folder", ...where?.link }).select().single()));
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <form onSubmit={save} className="grid gap-4 text-sm">
+      <label className="grid gap-1.5">
+        <span className="label text-ink">Name</span>
+        <input autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={where?.name ?? "e.g. The Wave, Leasing, Client forms"} className={input} />
+      </label>
+      <div className="grid min-w-0 gap-1.5">
+        <span className="label text-ink">For a property or listing <span className="font-normal text-muted">(optional: files put in it are filed under it too)</span></span>
+        {where ? (
+          <PickedPlace link={where.link} name={where.name} onClear={() => setWhere(null)} onError={setError} />
+        ) : (
+          <PlaceSearch listings onPick={(link, name) => setWhere({ link, name })} placeholder="A building, unit, owner's name, code or listing…" onError={setError} />
+        )}
+      </div>
+      <ErrorNote error={error} />
+      <button type="submit" className={btn} disabled={busy}>{busy ? "Making it…" : "Make folder"}</button>
+    </form>
+  );
+}
+
+// where to move a file: every folder, indented under its parent
+function MoveTo({ title, folders, here, onPick }) {
+  const kids = (id) => folders.filter((f) => f.parent_id === id).sort(byName);
+  const row = (f, depth) => (
+    <li key={f?.id ?? "top"}>
+      <button
+        type="button"
+        disabled={(f?.id ?? null) === here}
+        onClick={() => onPick(f?.id ?? null)}
+        style={{ paddingLeft: `${0.75 + depth * 1.25}rem` }}
+        className="press flex w-full items-center gap-2 rounded-md py-2 pr-3 text-left text-fg hover:bg-sunken disabled:text-muted disabled:hover:bg-transparent"
+      >
+        {f?.kind === "templates" ? <LayoutTemplate className="size-4 shrink-0 text-gold-ink" aria-hidden /> : <Folder className="size-4 shrink-0 text-gold-ink" aria-hidden />}
+        <span className="min-w-0 flex-1 truncate">{f ? f.name : title}</span>
+        {(f?.id ?? null) === here && <span className="text-xs">Here now</span>}
+      </button>
+      {kids(f?.id ?? null).length > 0 && <ul>{kids(f?.id ?? null).map((k) => row(k, depth + 1))}</ul>}
+    </li>
+  );
+  return <ul className="-mx-2 max-h-[60vh] overflow-y-auto text-sm">{row(null, 0)}</ul>;
+}
+
 export default function Library({ shelf }) {
   const s = SHELVES[shelf];
   const [files, setFiles] = useState(null);
@@ -172,19 +246,103 @@ export default function Library({ shelf }) {
   const [open, setOpen] = useState(null); // { file, url, present }
   const [filing, setFiling] = useState(null); // the file being tagged and filed
   const picker = useRef(null);
+  // folders: the open one lives in the address (?folder=12), so Back steps out of it
+  const [folders, setFolders] = useState([]);
+  const here = Number(params.get("folder")) || null;
+  const folderById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
+  const trail = useMemo(() => pathTo(folderById, here), [folderById, here]);
+  const inTemplates = (id) => pathTo(folderById, id).some((f) => f.kind === "templates");
+  const [making, setMaking] = useState(false); // the New folder form
+  const [moving, setMoving] = useState(null); // the file being moved
+  const [dropOn, setDropOn] = useState(null); // the folder a file is dragged over
+  const swapper = useRef(null);
+  const swapping = useRef(null); // the template a new version is being picked for
 
   useEffect(() => {
     setFiles(null);
     let live = true; // switching shelves fast: the old shelf's answer is dropped
     run(supabase.from("library_files").select(WITH_PROPERTY).eq("shelf", shelf).order("created_at", { ascending: false })).then((r) => live && setFiles(r), (e) => live && setError(e.message));
+    run(supabase.from("library_folders").select("*").eq("shelf", shelf)).then((r) => live && setFolders(r), (e) => live && setError(e.message));
     return () => (live = false);
   }, [shelf]);
 
-  async function upload(list) {
+  // a file into a folder; one for a property or listing files it under that too
+  async function moveTo(f, folderId) {
+    setMoving(null);
+    if ((f.folder_id ?? null) === folderId) return;
+    try {
+      const row = await run(supabase.from("library_files").update({ folder_id: folderId, ...linkOf(folderById, folderId) }).eq("id", f.id).select(WITH_PROPERTY).single());
+      setFiles((fs) => fs.map((x) => (x.id === f.id ? row : x)));
+      toast(`Moved to ${folderById.get(folderId)?.name ?? s.title}`, { action: { label: "Undo", run: () => run(supabase.from("library_files").update({ folder_id: f.folder_id ?? null }).eq("id", f.id)).then(() => setFiles((fs) => fs.map((x) => (x.id === f.id ? { ...x, folder_id: f.folder_id } : x))), (e) => setError(e.message)) } });
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function renameFolder(d) {
+    const typed = await ask({ title: "Rename folder", body: `Now: ${d.name}`, input: { placeholder: d.name }, yes: "Rename" });
+    if (!typed?.trim()) return;
+    try {
+      const row = await run(supabase.from("library_folders").update({ name: typed.trim().slice(0, 80) }).eq("id", d.id).select().single());
+      setFolders((ds) => ds.map((x) => (x.id === d.id ? row : x)));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  // a folder goes, what's in it moves up a level (delete_library_folder); undone, nothing happened
+  function removeFolder(d) {
+    const was = { folders, files };
+    deleteWithUndo(`Folder “${d.name}” deleted. What was in it moved up a level`, {
+      hide: () => {
+        setFolders((ds) => ds.filter((x) => x.id !== d.id).map((x) => (x.parent_id === d.id ? { ...x, parent_id: d.parent_id } : x)));
+        setFiles((fs) => fs.map((x) => (x.folder_id === d.id ? { ...x, folder_id: d.parent_id } : x)));
+      },
+      restore: () => (setFolders(was.folders), setFiles(was.files)),
+      commit: () => run(supabase.rpc("delete_library_folder", { p_id: d.id })),
+    });
+  }
+
+  // a template swapped for its new version: same id, name and place, so Mons and everyone keep
+  // finding it; the words are read again. The old file is kept until Undo has had its 6 seconds.
+  async function replace(f, file) {
+    const e = ext(file.name);
+    if (!s.types.includes(e)) return setError(`${file.name}: ${s.title} takes ${s.say} files`);
+    if (file.size > MAX_MB * 1048576) return setError(`${file.name}: files must be 1 GB or smaller`);
+    const name = ext(f.file_name) === e ? f.file_name : `${f.file_name.replace(/\.[^.]+$/, "")}.${e}`;
+    const path = `${shelf}/${crypto.randomUUID()}-${name.replace(/[^\w.-]+/g, "_").slice(-120)}`;
+    const back = { file_path: f.file_path, file_name: f.file_name, size: f.size, version: f.version, replaced_at: f.replaced_at, content: null };
+    try {
+      setBusy({ at: 0, of: 1 });
+      await run(supabase.storage.from(BUCKET).upload(path, file, { contentType: MIME[e] }));
+      let row;
+      try {
+        row = await run(supabase.from("library_files").update({ file_path: path, file_name: name, size: file.size, version: (f.version ?? 1) + 1, replaced_at: new Date().toISOString(), content: null }).eq("id", f.id).select(WITH_PROPERTY).single());
+      } catch (err) {
+        await supabase.storage.from(BUCKET).remove([path]);
+        throw err;
+      }
+      setFiles((fs) => fs.map((x) => (x.id === f.id ? row : x)));
+      deleteWithUndo(`“${name}” is now version ${row.version}`, {
+        hide: () => {},
+        restore: () => {
+          setFiles((fs) => fs.map((x) => (x.id === f.id ? f : x)));
+          run(supabase.from("library_files").update(back).eq("id", f.id)).then(() => supabase.storage.from(BUCKET).remove([path]), (err) => setError(err.message));
+        },
+        commit: () => supabase.storage.from(BUCKET).remove([f.file_path]),
+      });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function upload(list, folderId = here) {
     let files = [...list]; // a copy: the picker's list empties as soon as it's reset
     setError("");
     // a name already on the shelf is asked about once, so a file isn't added twice by mistake
-    const have = new Set((current.current ?? []).map((f) => f.file_name.toLowerCase()));
+    const have = new Set((current.current ?? []).filter((f) => (f.folder_id ?? null) === folderId).map((f) => f.file_name.toLowerCase()));
     const again = files.filter((f) => have.has(f.name.toLowerCase()));
     if (again.length) {
       const one = again.length === 1;
@@ -202,7 +360,7 @@ export default function Library({ shelf }) {
     for (const [i, file] of files.entries()) {
       setBusy({ at: i, of: files.length });
       try {
-        const row = await addToLibrary(shelf, file);
+        const row = await addToLibrary(shelf, file, { folder_id: folderId, ...linkOf(folderById, folderId) });
         setFiles((fs) => [row, ...(fs ?? [])]);
         added.push(row);
       } catch (err) {
@@ -299,10 +457,24 @@ export default function Library({ shelf }) {
   const shown = useMemo(() => {
     if (!files) return null;
     const want = words(typed).split(/\s+/).filter(Boolean);
+    // a search or filter looks in every folder, as Windows' search does; otherwise, the open one
+    const everywhere = !!(want.length || kind || by || picked.length);
     return files
-      .filter((f) => (!kind || kindName(f.file_name) === kind) && (!by || f.uploaded_by === by) && (!picked.length || picked.some((t) => f.tags?.includes(t))) && (want.every((w) => texts.get(f.id).includes(w)) || inside?.has(f.id)))
+      .filter((f) => (everywhere || (f.folder_id ?? null) === here) && (!kind || kindName(f.file_name) === kind) && (!by || f.uploaded_by === by) && (!picked.length || picked.some((t) => f.tags?.includes(t))) && (want.every((w) => texts.get(f.id).includes(w)) || inside?.has(f.id)))
       .sort(SORTS[sort][1]);
-  }, [files, texts, typed, kind, by, picked, sort, inside]);
+  }, [files, texts, typed, kind, by, picked, sort, inside, here]);
+  // the folders to show: inside the open one, or, searching, those whose name matches
+  const subfolders = useMemo(() => {
+    const want = words(typed).split(/\s+/).filter(Boolean);
+    if (kind || by || picked.length) return [];
+    return folders.filter((d) => (want.length ? want.every((w) => words(d.name).includes(w)) : (d.parent_id ?? null) === here)).sort(byName);
+  }, [folders, typed, kind, by, picked, here]);
+  // what's in each folder (its files and folders), for the count beside it
+  const holds = useMemo(() => {
+    const m = new Map();
+    for (const x of [...(files ?? []).map((f) => f.folder_id), ...folders.map((d) => d.parent_id)]) if (x) m.set(x, (m.get(x) ?? 0) + 1);
+    return m;
+  }, [files, folders]);
   // the properties and listings the search names (by building, area, owner or code), each a link to
   // its card: loaded the first time someone searches, then kept
   const [places, setPlaces] = useState(null);
@@ -325,14 +497,14 @@ export default function Library({ shelf }) {
     ].slice(0, 8);
   }, [places, placeWords, typed]);
   // grouped: a folder for each property with more than one file; the rest stay loose below
-  const folders = useMemo(() => {
+  const groups = useMemo(() => {
     if (!grouped || !shown) return [];
     // by hand, not Map.groupBy: iPhones before iOS 17.4 don't have it
     const groups = new Map();
     for (const f of shown.filter(propertyOf)) groups.set(propertyOf(f).key, [...(groups.get(propertyOf(f).key) ?? []), f]);
     return [...groups.values()].filter((fs) => fs.length > 1).map((fs) => ({ ...propertyOf(fs[0]), files: fs })).sort((a, b) => a.name.localeCompare(b.name));
   }, [grouped, shown]);
-  const inFolder = new Set(folders.flatMap((d) => d.files.map((f) => f.id)));
+  const inFolder = new Set(groups.flatMap((d) => d.files.map((f) => f.id)));
   const loose = shown?.filter((f) => !inFolder.has(f.id));
   const filtering = !!(q || kind || by || picked.length);
   const narrowing = !!by + picked.length + grouped + (sort !== "new"); // what the folded Filters hold
@@ -344,12 +516,14 @@ export default function Library({ shelf }) {
     const Icon = ICON[kind] ?? ICON.pdf;
     return (
       // phones: the name has the row, its tags and the actions wrap onto lines below it
-      <LiveLi key={f.id} i={i} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+      // dragged onto a folder (desktop), it moves there; phones use Move. (The capture event: Motion
+      // keeps onDragStart for its own gestures.)
+      <LiveLi key={f.id} i={i} draggable onDragStartCapture={(e) => (e.dataTransfer.setData(FILE_DRAG, String(f.id)), (e.dataTransfer.effectAllowed = "move"))} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
         <Icon className="size-5 shrink-0 text-muted" aria-hidden />
         <button type="button" onClick={() => view(f)} className="min-w-0 flex-1 basis-40 text-left">
           <span className="block font-medium text-fg [overflow-wrap:anywhere] hover:underline focus-visible:underline max-sm:line-clamp-2 sm:truncate">{f.file_name}</span>
           <span className="block text-xs text-muted">
-            {size(f.size)} · {f.uploaded_by?.split("@")[0]} · {ago(f.created_at)}
+            {size(f.size)} · {f.uploaded_by?.split("@")[0]} · {f.version > 1 ? `version ${f.version}, updated ${ago(f.replaced_at)}` : ago(f.created_at)}
           </span>
           {/* where the search was found inside it, «matches» marked */}
           {q && inside?.get(f.id) && (
@@ -363,6 +537,12 @@ export default function Library({ shelf }) {
           {(f.tags ?? []).map((t) => (
             <button key={t} type="button" onClick={() => setParam("tag", t)} title={`Show everything tagged ${t}`} className="press rounded-full bg-sunken px-2 py-0.5 text-xs text-fg hover:bg-line">{t}</button>
           ))}
+          {/* found by a search in another folder: which one, a tap opens it */}
+          {(f.folder_id ?? null) !== here && f.folder_id && folderById.has(f.folder_id) && (
+            <button type="button" onClick={() => setParams({ folder: f.folder_id }, { replace: false })} title="Open its folder" className="press inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-xs text-muted hover:text-fg">
+              <Folder className="size-3" aria-hidden /> {pathTo(folderById, f.folder_id).map((d) => d.name).join(" › ")}
+            </button>
+          )}
           {!grouped && propertyOf(f) && (
             <Place peek={peek} to={propertyOf(f).to} className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-xs text-muted hover:text-fg">
               <Folder className="size-3" aria-hidden /> {propertyOf(f).name}
@@ -375,8 +555,16 @@ export default function Library({ shelf }) {
             <Play className="size-3.5" aria-hidden /> Present
           </button>
         )}
+        {inTemplates(f.folder_id) && (
+          <button type="button" onClick={() => ((swapping.current = f), swapper.current.click())} className={`${btnGhost} px-3 py-1.5 text-xs`} title="Swap in the updated version: it keeps its name and place, and Mons uses the new one">
+            <RefreshCw className="size-3.5" aria-hidden /> New version
+          </button>
+        )}
         <button type="button" onClick={() => setFiling(f)} className={small} aria-label={`Tag and file ${f.file_name}`}>
           <Tag className="size-4" />
+        </button>
+        <button type="button" onClick={() => setMoving(f)} className={small} aria-label={`Move ${f.file_name} to a folder`}>
+          <FolderInput className="size-4" />
         </button>
         <button type="button" onClick={() => rename(f)} className={small} aria-label={`Rename ${f.file_name}`}>
           <Pencil className="size-4" />
@@ -391,6 +579,59 @@ export default function Library({ shelf }) {
       </LiveLi>
     );
   };
+
+  // one folder's row: opens it; a file dragged onto it moves in, files from the computer are added to it
+  const folderRow = (d) => {
+    const Icon = d.kind === "templates" ? LayoutTemplate : Folder;
+    const takes = (e) => [...e.dataTransfer.types].some((t) => t === FILE_DRAG || t === "Files");
+    return (
+      <li
+        key={`d${d.id}`}
+        data-over={dropOn === d.id || undefined}
+        onDragOver={(e) => takes(e) && (e.preventDefault(), e.stopPropagation(), setDropOn(d.id))}
+        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && setDropOn(null)}
+        onDrop={(e) => {
+          if (!takes(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setDropOn(null);
+          setOver(false);
+          const id = Number(e.dataTransfer.getData(FILE_DRAG));
+          if (id) moveTo(files.find((x) => x.id === id), d.id);
+          else if (e.dataTransfer.files.length) upload(e.dataTransfer.files, d.id);
+        }}
+        className="flex items-center gap-3 px-4 py-3 transition-colors duration-150 data-over:bg-gold/15"
+      >
+        <button type="button" onClick={() => setParams({ folder: d.id })} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+          <Icon className="size-5 shrink-0 text-gold-ink" aria-hidden />
+          <span className="min-w-0">
+            <span className="block truncate font-medium text-fg hover:underline">{d.name}</span>
+            <span className="block text-xs text-muted">
+              {holds.get(d.id) ? `${holds.get(d.id)} item${holds.get(d.id) === 1 ? "" : "s"}` : "Empty"}
+              {d.kind === "templates" && " · what Mons drafts from"}
+              {typed && d.parent_id && ` · in ${pathTo(folderById, d.parent_id).map((x) => x.name).join(" › ")}`}
+            </span>
+          </span>
+        </button>
+        {(d.inventory_id || d.listing_id) && (
+          <Place peek={peek} to={d.inventory_id ? `/inventory?open=${d.inventory_id}` : `/listings/${d.listing_id}`} className="shrink-0 rounded-full border border-line px-2 py-0.5 text-xs text-muted hover:text-fg max-sm:hidden">
+            {d.inventory_id ? "Property" : "Listing"} →
+          </Place>
+        )}
+        {d.kind !== "templates" && (
+          <span className="flex shrink-0 items-center gap-1">
+            <button type="button" onClick={() => renameFolder(d)} className={small} aria-label={`Rename folder ${d.name}`}>
+              <Pencil className="size-4" />
+            </button>
+            <button type="button" onClick={() => removeFolder(d)} className={`${small} hover:text-danger`} aria-label={`Delete folder ${d.name}`}>
+              <Trash2 className="size-4" />
+            </button>
+          </span>
+        )}
+      </li>
+    );
+  };
+  const atName = trail.at(-1)?.name ?? s.title;
 
   return (
     <div
@@ -422,7 +663,7 @@ export default function Library({ shelf }) {
             <ArrowDownToLine className="size-5" aria-hidden />
           </span>
           <span className="mt-1 text-sm font-medium text-fg">
-            {busy ? `Adding ${busy.at + 1} of ${busy.of}…` : over ? `Let go to add to ${s.title}` : <><span className="pointer-coarse:hidden">Drop files here, or choose them</span><span className="hidden pointer-coarse:inline">Choose files to add</span></>}
+            {busy ? `Adding ${busy.at + 1} of ${busy.of}…` : over ? `Let go to add to ${atName}` : <><span className="pointer-coarse:hidden">Drop files here, or choose them</span><span className="hidden pointer-coarse:inline">Choose files to add</span></>}
           </span>
           <span className="text-xs text-muted max-sm:hidden">{s.say} · up to 1 GB each</span>
           {busy && (
@@ -481,6 +722,24 @@ export default function Library({ shelf }) {
           </div>
         )}
 
+        {/* where they are, as Windows' address bar: each step opens that folder */}
+        <div className="flex items-center gap-2">
+          <nav aria-label="Folder" className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-sm">
+            {[{ id: null, name: s.title }, ...trail].map((d, k, all) => (
+              <span key={d.id ?? "top"} className="inline-flex min-w-0 items-center gap-1">
+                {k > 0 && <ChevronRight className="size-3.5 shrink-0 text-muted" aria-hidden />}
+                {k === all.length - 1 ? (
+                  <span aria-current="page" className="truncate font-medium text-fg">{d.name}</span>
+                ) : (
+                  <button type="button" onClick={() => setParams(d.id ? { folder: d.id } : {})} className="truncate text-muted underline-offset-2 hover:text-fg hover:underline">{d.name}</button>
+                )}
+              </span>
+            ))}
+          </nav>
+          <button type="button" onClick={() => setMaking(true)} className={`${btnGhost} shrink-0 px-3`}>
+            <FolderPlus className="size-4" aria-hidden /> New folder
+          </button>
+        </div>
         <div className={card}>
           {!shown ? (
             error ? (
@@ -491,20 +750,23 @@ export default function Library({ shelf }) {
             ) : (
               <div className="p-4"><SkeletonRows n={4} /></div>
             )
-          ) : !shown.length ? (
+          ) : !shown.length && !subfolders.length ? (
             <Empty>
-              {files.length ? (
+              {filtering ? (
                 <>
                   Nothing matches.{" "}
                   <button type="button" className="font-medium text-fg underline underline-offset-2" onClick={() => setParams({}, { replace: true })}>Clear the search and filters</button>
                 </>
+              ) : here ? (
+                `${atName} is empty. Drop files in the bin above to add them here, or move files in with the folder button on each.`
               ) : (
                 `No ${s.title.toLowerCase()} yet. Drop the first ones in the bin above.`
               )}
             </Empty>
           ) : (
             <ul className="divide-y divide-line">
-              {folders.map((d) => (
+              {subfolders.map(folderRow)}
+              {groups.map((d) => (
                 <li key={d.key}>
                   <details open className="group">
                     <summary className="flex cursor-pointer items-center gap-2 bg-sunken/50 px-4 py-2.5 text-sm font-medium text-fg">
@@ -550,6 +812,13 @@ export default function Library({ shelf }) {
       {over && <div aria-hidden className="pointer-events-none absolute -inset-3 z-20 rounded-2xl ring-2 ring-gold/40" />}
       {open && <Viewer {...open} onClose={() => setOpen(null)} />}
       {peeking}
+      <input ref={swapper} type="file" hidden accept={s.types.map((t) => `.${t}`).join(",")} onChange={(e) => (e.target.files[0] && replace(swapping.current, e.target.files[0]), (e.target.value = ""))} />
+      <Modal open={making} onClose={() => setMaking(false)} title={`New folder in ${atName}`}>
+        {making && <NewFolder shelf={shelf} parent={here} onMade={(d) => (setFolders((ds) => [...ds, d]), setMaking(false), toast(`Folder “${d.name}” made`))} />}
+      </Modal>
+      <Modal open={!!moving} onClose={() => setMoving(null)} title={moving ? `Move “${moving.file_name}”` : "Move"}>
+        {moving && <MoveTo title={s.title} folders={folders} here={moving.folder_id ?? null} onPick={(id) => moveTo(moving, id)} />}
+      </Modal>
       <Modal open={!!filing} onClose={() => setFiling(null)} title={filing?.batch?.length > 1 ? `Tag and file ${filing.batch.length} files` : "Tag and file"}>
         {filing && (
           <FileIt
