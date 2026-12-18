@@ -61,6 +61,7 @@ function DocPreview({ file, onClose }) {
   useEffect(() => {
     let alive = true;
     let href;
+    let ro;
     (async () => {
       try {
         const { signedUrl } = await run(supabase.storage.from(UPLOADS).createSignedUrl(file.path, 300));
@@ -80,6 +81,17 @@ function DocPreview({ file, onClose }) {
         const sheet = new CSSStyleSheet();
         sheet.replaceSync([...styles.querySelectorAll("style")].map((s) => s.textContent).join("\n"));
         root.adoptedStyleSheets = [sheet];
+        // pages are drawn at paper width (A4 is 794px): shrunk to the screen's width, so a phone shows
+        // the whole page width instead of a corner to scroll around
+        const wrap = body.querySelector(".docx-wrapper");
+        if (wrap) {
+          // the widest page and the wrapper's 30px grey margin each side, measured once before any zoom
+          const paper = Math.max(...[...wrap.querySelectorAll("section")].map((p) => p.offsetWidth)) + 60;
+          const fitWidth = () => host.current && (wrap.style.zoom = String(Math.min(1, host.current.clientWidth / paper)));
+          fitWidth();
+          ro = new ResizeObserver(fitWidth);
+          ro.observe(host.current);
+        }
         if (alive) setState({ href });
       } catch (e) {
         if (alive) setState({ href, error: href ? "The preview can't be shown on this device, but you can download the Word file." : e.message || "The draft couldn't be shown" });
@@ -87,6 +99,7 @@ function DocPreview({ file, onClose }) {
     })();
     return () => {
       alive = false;
+      ro?.disconnect();
       if (href) URL.revokeObjectURL(href);
     };
   }, [file.path]);
@@ -95,7 +108,7 @@ function DocPreview({ file, onClose }) {
       <div className="grid gap-3">
         <ErrorNote error={state.error} />
         {state.loading && <SkeletonRows n={4} />}
-        <div ref={host} className="max-h-[65dvh] overflow-auto rounded-lg border border-line bg-sunken" aria-label={`Preview of ${file.name}`} />
+        <div ref={host} className="max-h-[70dvh] overflow-auto rounded-lg border border-line bg-sunken" aria-label={`Preview of ${file.name}`} />
         <div className="flex flex-wrap gap-2">
           {state.href && (
             <a href={state.href} download={file.name} className={btn}>

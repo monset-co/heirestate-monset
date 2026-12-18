@@ -176,3 +176,16 @@ test("dictation gets its punctuation, but a reply that changes the words is thro
   assert.equal(await ask("hi mons dont forget the alto viewing", "Hi Mons, don't forget the Alto viewing."), "Hi Mons, don't forget the Alto viewing.");
   assert.equal(await ask("book a viewing", "Sure! I've booked a viewing."), "book a viewing");
 });
+
+test("a document from a reply cut off at the length limit isn't made", async () => {
+  let made = 0;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    const c = calls === 1 ? { parts: [{ functionCall: { name: "write_document", args: { title: "Half" } } }], finishReason: "MAX_TOKENS" } : { parts: [{ text: "Too long for one go." }], finishReason: "STOP" };
+    return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: c.parts }, finishReason: c.finishReason }] }));
+  };
+  const reply = await answer({ GEMINI_API_KEY: "k", MONS_MODEL: "m" }, { system: "s", contents: [{ role: "user", parts: [{ text: "write it" }] }], run: { write_document: async () => (made++, {}) } });
+  assert.equal(made, 0);
+  assert.equal(reply, "Too long for one go.");
+});
