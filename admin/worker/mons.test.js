@@ -2,7 +2,7 @@
 // reaches a card or the database (mons.js term, clean)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actions, answer, cleanDesign, placePhotos, steps, term } from "./mons.js";
+import { actions, answer, cleanDesign, placePhotos, punctuate, steps, term } from "./mons.js";
 
 test("term keeps a search inside its PostgREST filter", () => {
   assert.equal(term("Ana Cruz"), "Ana Cruz");
@@ -164,4 +164,15 @@ test("short of the server's room for outbound calls, she sums up early instead o
   assert.equal(usage.out_of_steps, true);
   assert.ok(sent.length < 12, "it ended before its 12 rounds");
   assert.ok(room.n <= room.budget, `stayed inside the room (${room.n} of ${room.budget})`);
+});
+
+test("dictation gets its punctuation, but a reply that changes the words is thrown away", async () => {
+  const env = { GEMINI_API_KEY: "k", MONS_MODEL: "m", SUPABASE_URL: "https://db", SUPABASE_SECRET_KEY: "s", SUPABASE_PUBLISHABLE_KEY: "p" };
+  const ask = async (said, reply) => {
+    globalThis.fetch = async (url) => new Response(String(url).includes("generativelanguage") || String(url).includes("gateway") ? JSON.stringify({ candidates: [{ content: { parts: [{ text: reply }] } }] }) : "[]");
+    const r = await punctuate(new Request("https://x", { method: "POST", body: JSON.stringify({ text: said }) }), env, { email: "a@b.co" });
+    return (await r.json()).text;
+  };
+  assert.equal(await ask("hi mons dont forget the alto viewing", "Hi Mons, don't forget the Alto viewing."), "Hi Mons, don't forget the Alto viewing.");
+  assert.equal(await ask("book a viewing", "Sure! I've booked a viewing."), "book a viewing");
 });

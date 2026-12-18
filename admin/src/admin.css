@@ -321,6 +321,33 @@
     opacity: 0;
   }
 }
+/* Mons dictation: bars that bounce while the mic hears a voice, flat in the pauses */
+.mic-bars > i {
+  width: 3px;
+  height: 100%;
+  border-radius: 9999px;
+  background: currentColor;
+  transform: scaleY(0.25);
+  transition: transform 0.2s;
+}
+.mic-bars[data-hearing] > i {
+  animation: mic-bar 0.9s ease-in-out infinite;
+}
+.mic-bars > i:nth-child(2) { animation-delay: -0.3s; }
+.mic-bars > i:nth-child(3) { animation-delay: -0.6s; }
+.mic-bars > i:nth-child(4) { animation-delay: -0.15s; }
+.mic-bars > i:nth-child(5) { animation-delay: -0.45s; }
+@keyframes mic-bar {
+  50% {
+    transform: scaleY(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic-bars[data-hearing] > i {
+    animation: none;
+    transform: scaleY(0.7);
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .skeleton {

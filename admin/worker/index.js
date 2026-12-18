@@ -321,6 +321,7 @@ export default {
       if (path === "mons/confirm" && req.method === "POST") return await mons.confirm(req, env, me, req.headers.get("Authorization").replace(/^Bearer /, ""));
       if (path === "mons/undo" && req.method === "POST") return await mons.undo(req, env, me, req.headers.get("Authorization").replace(/^Bearer /, ""));
       if (path === "mons/whatsapp" && req.method === "POST") return await mons.whatsapp(req, env, me, req.headers.get("Authorization").replace(/^Bearer /, ""));
+      if (path === "mons/punctuate" && req.method === "POST") return await mons.punctuate(req, env, me);
       if (path === "mons/card" && req.method === "POST") return await mons.card(req, env, me, req.headers.get("Authorization").replace(/^Bearer /, ""));
       if (path === "visits" && req.method === "GET") {
         const days = [7, 30, 90].includes(Number(url.searchParams.get("days"))) ? Number(url.searchParams.get("days")) : 30;

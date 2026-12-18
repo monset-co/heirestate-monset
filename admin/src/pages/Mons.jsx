@@ -4,7 +4,7 @@
 // also the panel on every desktop page (MonsPanel, in Shell.jsx), which tells her the page. Files can be
 // dropped, pasted or attached (screenshots, flyers, PDF price lists): they go to the mons-uploads
 // bucket and the Worker hands them to her with the message.
-import { Check, Copy, Download, FileText, Mic, Paperclip, Pencil, Send, Sparkles, Square, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, FileText, Mic, Paperclip, Pencil, Send, Sparkles, Square, Undo2, X } from "lucide-react";
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
@@ -280,8 +280,7 @@ function Typing({ stopping }) {
 }
 
 // alone: your private chat with her; page: the admin page it's asked from (the panel); onClose: the panel's ×
-// a big task's budget before she asks to go on, and what the page says to send her on
-const TASK_TOKENS = 1_000_000;
+// what the page sends her on with, only ever when they press Carry on
 const CARRY_ON = "Carry on with the next batch.";
 // her reply left work for another batch: she ran out of steps, changes or room, or said so
 const moreAfter = (m) => !!(m.usage?.out_of_rounds || m.usage?.out_of_writes || m.usage?.out_of_steps || /carry on/i.test(String(m.body).slice(-240)));
@@ -303,10 +302,9 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   const [viewing, setViewing] = useState(null); // { file, url }: a PDF, photo or CSV being looked at
   const [openProperty, propertyBox] = usePropertyPeek(setError); // an Inventory property opened from her reply, over the chat
   const [stopping, setStopping] = useState(false);
-  // a big task (she's working from a plan) carries on by itself, batch after batch, until it's done
-  // or has used TASK_TOKENS; then, or when a batch ran out of room, she asks (pause)
-  const spent = useRef(0); // tokens the task has used so far
-  const [pause, setPause] = useState(null); // { text, budget }: the question shown above the box
+  // a batch left to do: she always asks and waits; nothing is sent on until they press Carry on
+  const spent = useRef(0); // tokens the task has used so far, said in the question
+  const [pause, setPause] = useState(null); // { text }: the question shown above the box
   const box = useRef(null); // the message box, focused to edit a message back into it
   const runId = useRef(null); // the question she's working on, so Stop names that one and no other
   const sentAt = useRef(0); // when the last question went: a Stop right after it is a double-click on Send
@@ -314,6 +312,23 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   const picker = useRef(null);
   const rec = useRef(null); // the dictation running, if any
   const [listening, setListening] = useState(false);
+  const [hearing, setHearing] = useState(false); // the mic picks up a voice right now
+  const [tidying, setTidying] = useState(false); // the dictated words are getting their punctuation
+  const [intro, setIntro] = useState(false); // phones: the line under "Mons" and the usage, folded away until asked
+  // phones, while typing: the part of the screen above the keyboard. The chat is pinned there over
+  // the tab bar, so the keyboard covers the tabs and the page doesn't slide up under the finger
+  const [kb, setKb] = useState(null);
+  const fit = () => {
+    const vv = window.visualViewport;
+    setKb(!panel && vv && matchMedia("(pointer: coarse)").matches && document.activeElement === box.current ? { top: vv.offsetTop, height: vv.height } : null);
+  };
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (panel || !vv) return;
+    vv.addEventListener("resize", fit);
+    vv.addEventListener("scroll", fit);
+    return () => (vv.removeEventListener("resize", fit), vv.removeEventListener("scroll", fit));
+  }, [panel]);
 
   const sendNow = useRef(null); // the latest send(), for when dictation ends
   // dictate into the box, after what's already typed; tap again to stop and send it
@@ -329,11 +344,23 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
     const before = text.trim() ? `${text.trim()} ` : "";
     r.said = before;
     r.onresult = (e) => setText((r.said = before + [...e.results].map((x) => x[0].transcript).join("")));
+    r.onspeechstart = () => setHearing(true);
+    r.onspeechend = () => setHearing(false);
     r.onerror = (e) => e.error !== "no-speech" && e.error !== "aborted" && setError(e.error === "not-allowed" ? "Allow the microphone for this site to talk to Mons." : `Dictation stopped: ${e.error}`);
-    r.onend = () => {
+    r.onend = async () => {
       rec.current = null;
       setListening(false);
-      if (r.sendOnEnd && r.said.trim()) sendNow.current(null, r.said, true);
+      setHearing(false);
+      // the browser gives bare words: Mons puts the commas and full stops in (the plain words if that fails)
+      const raw = r.said.slice(before.length).trim();
+      let said = r.said;
+      if (raw) {
+        setTidying(true);
+        said = before + (await api("mons/punctuate", { text: raw }).then((x) => x.text || raw, () => raw));
+        setTidying(false);
+        setText(said);
+      }
+      if (r.sendOnEnd && said.trim()) sendNow.current(null, said, true);
     };
     r.start();
     rec.current = r;
@@ -365,7 +392,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   // braces: Chrome's scrollIntoView now returns a Promise, which React would call as the cleanup
   useLayoutEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [msgs?.length, busy]);
+  }, [msgs?.length, busy, kb?.height]); // the keyboard coming up keeps the latest message in sight
 
   // a Word draft in the Word-like preview (it never goes to an outside viewer); PDFs, photos and
   // CSVs in the full-screen viewer; anything else in a new tab
@@ -388,8 +415,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
     const sending = withFiles ? files : [];
     if ((!body && !sending.length) || busy) return;
     rec.current?.abort(); // a late result would refill the box after it's cleared
-    if (!auto) spent.current = 0; // their own message: a new task, a fresh budget
-    let next = null; // the batch to send on to, once this one's done
+    if (!auto) spent.current = 0; // their own message: a new task
     setPause(null);
     setBusy(true);
     setStopping(false);
@@ -413,11 +439,10 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
       const hers = messages.at(-1);
       // stopped: what they asked comes back into the box, to change and send again
       if (hers?.usage?.stopped) setText((t) => t || (auto ? "" : body));
-      // a big task with batches left: on to the next, until the budget's used, then ask
-      else if (hers?.usage?.big && moreAfter(hers)) {
+      // batches left: she asks, and waits for Carry on
+      else if (moreAfter(hers)) {
         spent.current += hers.tokens ?? 0;
-        if (spent.current < TASK_TOKENS) next = true;
-        else setPause({ budget: true, text: `This task has used ${spent.current.toLocaleString("en-PH")} tokens so far. Keep going for up to another ${TASK_TOKENS.toLocaleString("en-PH")}?` });
+        setPause({ text: `There's more to do${hers.usage?.big ? ` (this task has used ${spent.current.toLocaleString("en-PH")} tokens so far)` : ""}. Carry on with the next batch?` });
       }
     } catch (err) {
       if (err.more) {
@@ -434,19 +459,10 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
     runId.current = null;
     setBusy(false);
     setStopping(false);
-    if (next) setQueued(true);
   }
-  // the next batch goes once this one has settled (an effect: a fresh send, not busy any more)
-  const [queued, setQueued] = useState(false);
-  useEffect(() => {
-    if (!queued || busy) return;
-    setQueued(false);
-    send(null, CARRY_ON, false, true);
-  }, [queued, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // on from a pause: the budget question answered yes starts a fresh budget
+  // only ever from their tap on Carry on
   function carryOn() {
-    if (pause?.budget) spent.current = 0;
     send(null, CARRY_ON, false, true);
   }
 
@@ -523,7 +539,8 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
         setDrag(false);
         add(e.dataTransfer.files);
       }}
-      className={`${card} relative flex flex-col overflow-hidden ${panel ? "h-full" : "h-[calc(100dvh-var(--tabbar-h)-env(safe-area-inset-top)-env(safe-area-inset-bottom)-11rem)] min-h-[26rem] md:h-[calc(100dvh-5rem)]"}`}
+      className={`${card} relative flex flex-col overflow-hidden ${panel ? "h-full" : kb ? "!rounded-none" : "h-[calc(100dvh-var(--tabbar-h)-env(safe-area-inset-top)-env(safe-area-inset-bottom)-11rem)] min-h-[26rem] md:h-[calc(100dvh-5rem)]"}`}
+      style={kb ? { position: "fixed", insetInline: 0, top: kb.top, height: kb.height, zIndex: 50 } : undefined}
     >
       {preview && <DocPreview file={preview} onClose={() => setPreview(null)} />}
       {design && <DesignView file={design} onClose={() => setDesign(null)} />}
@@ -542,7 +559,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
         </span>
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-xl text-ink">Mons</h1>
-          <p className="text-xs text-muted">
+          <p className={`text-xs text-muted ${intro && !kb ? "" : "max-md:hidden"}`}>
             {panel
               ? "Your private chat. She sees the page you're on."
               : alone
@@ -551,12 +568,17 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
           </p>
         </div>
         {tabs}
+        {!panel && (
+          <button type="button" onClick={() => setIntro((o) => !o)} className={`${btnGhost} md:hidden`} aria-expanded={intro} aria-label={intro ? "Hide the intro" : "Show the intro"}>
+            <ChevronDown className={`size-4 transition-transform ${intro ? "rotate-180" : ""}`} aria-hidden />
+          </button>
+        )}
         {panel ? (
           <button type="button" onClick={onClose} className={btnGhost} aria-label="Close Mons">
             <X className="size-4" aria-hidden />
           </button>
         ) : (
-          <MonsUsage className="w-full sm:w-64" />
+          <MonsUsage className={`w-full sm:w-64 ${intro && !kb ? "" : "max-md:hidden"}`} />
         )}
       </header>
 
@@ -690,7 +712,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
           <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-gold/40 bg-gold/10 px-3 py-2 text-sm text-fg">
             <span className="min-w-0 flex-1 basis-56">{pause.text}</span>
             <button type="button" className={`${btn} !px-3 !py-1.5 !text-xs`} onClick={carryOn}>
-              {pause.budget ? "Keep going" : "Carry on"}
+              Carry on
             </button>
             <button type="button" className={`${btnGhost} !px-3 !py-1.5 !text-xs`} onClick={() => setPause(null)}>
               Stop here
@@ -719,13 +741,33 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
             ))}
           </ul>
         )}
-        <form onSubmit={send} className="flex items-end gap-2">
+        {(listening || tidying) && (
+          <p className="mb-2 flex items-center gap-2 rounded-full border border-danger/30 bg-danger/5 px-3 py-1.5 text-xs text-fg" role="status">
+            {listening ? (
+              <>
+                <span className="relative flex size-2.5" aria-hidden>
+                  <span className="absolute inset-0 rounded-full bg-danger opacity-75 motion-safe:animate-ping" />
+                  <span className="relative size-2.5 rounded-full bg-danger" />
+                </span>
+                <span className="mic-bars flex h-4 items-center gap-0.5 text-danger" data-hearing={hearing || undefined} aria-hidden>
+                  <i /><i /><i /><i /><i />
+                </span>
+                <span className="flex-1">{hearing ? "Listening…" : "Mic on: go ahead and talk"}</span>
+                <span className="text-muted">Tap the mic to send</span>
+              </>
+            ) : (
+              <span className="text-muted motion-safe:animate-pulse">Adding punctuation…</span>
+            )}
+          </p>
+        )}
+        {/* while the keyboard is up, a tap on a button keeps it up: no jump between press and click */}
+        <form onSubmit={send} onMouseDown={(e) => kb && e.target.closest("button") && e.preventDefault()} className="flex items-end gap-2">
           <input ref={picker} type="file" multiple hidden accept={[...FILE_TYPES, ".csv", ".xlsx", ".docx"].join(",")} onChange={(e) => (add(e.target.files), (e.target.value = ""))} />
           <button type="button" className={btnGhost} onClick={() => picker.current.click()} disabled={busy || files.length >= MAX_FILES} aria-label="Attach files">
             <Paperclip className="size-4" aria-hidden />
           </button>
           {Speech && (
-            <button type="button" className={`${btnGhost} ${listening ? "text-danger motion-safe:animate-pulse" : ""}`} onClick={listen} disabled={busy} aria-pressed={listening} aria-label={listening ? "Stop dictating" : "Dictate"}>
+            <button type="button" className={`${btnGhost} ${listening ? "!border-danger bg-danger/10 text-danger" : ""}`} onClick={listen} disabled={busy || tidying} aria-pressed={listening} aria-label={listening ? "Stop dictating and send" : "Dictate"}>
               <Mic className="size-4" aria-hidden />
             </button>
           )}
@@ -737,6 +779,9 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
               rows={Math.min(6, text.split("\n").length)}
               maxLength={4000}
               value={text}
+              readOnly={tidying}
+              onFocus={fit}
+              onBlur={() => setKb(null)}
               onChange={(e) => setText(e.target.value)}
               // a pasted screenshot becomes an attachment; pasted text stays text
               onPaste={(e) => {
