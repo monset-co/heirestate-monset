@@ -1,7 +1,7 @@
 // the pieces added with undo, booking changes, website drafts and fresh Word files
 import test from "node:test";
 import assert from "node:assert/strict";
-import { booking, draftListing, problemKind, undo } from "./mons.js";
+import { booking, draftListing, persona, problemKind, undo } from "./mons.js";
 import { newDocxXml } from "./drafts.js";
 import { deckPptx } from "../src/pptx.js";
 import { unzipSync, strFromU8 } from "fflate";
@@ -114,4 +114,11 @@ test("a failure is told in plain words, with what to do", () => {
   assert.equal(problemKind(new Error("Gemini 429: RESOURCE_EXHAUSTED")).short, "Google's limit was reached");
   assert.equal(problemKind(new Error("Worker exceeded CPU time limit.")).short, "too much work for one message");
   assert.equal(problemKind(new Error("something odd")).short, "an unexpected error");
+});
+
+test("saved memories are in every chat's instructions, a personal one marked private", () => {
+  const p = persona({ team: [], memories: [{ id: 3, owner: null, body: "Prices as ₱ with commas" }, { id: 4, owner: "a@b.co", body: "Call me Ate" }] });
+  assert.match(p, /#3 \[team\] Prices as ₱ with commas/);
+  assert.match(p, /#4 \[just for the person asking\] Call me Ate/);
+  assert.match(persona({ team: [] }), /nothing saved yet/);
 });

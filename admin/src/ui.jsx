@@ -96,7 +96,7 @@ export function Badge({ value, children }) {
 }
 
 /** Native <dialog>: Esc, focus trap and top layer for free; its motion lives in admin.css. */
-export function Modal({ open, onClose, title, children, guard = true }) {
+export function Modal({ open, onClose, title, children, guard = true, wide = false }) {
   const ref = useRef(null);
   // typed into since it opened: a stray tap on the backdrop, Esc or × asks before throwing it away
   const dirty = useRef(false);
@@ -136,7 +136,7 @@ export function Modal({ open, onClose, title, children, guard = true }) {
         close();
       }}
       onClick={(e) => e.target === e.currentTarget && close()}
-      className="modal m-auto w-[min(38rem,calc(100vw-2rem))] rounded-xl border border-line bg-surface p-0 text-fg shadow-[0_24px_48px_-12px_rgb(12_21_38/0.35)]"
+      className={`modal m-auto ${wide ? "w-[min(60rem,calc(100vw-1rem))]" : "w-[min(38rem,calc(100vw-2rem))]"} rounded-xl border border-line bg-surface p-0 text-fg shadow-[0_24px_48px_-12px_rgb(12_21_38/0.35)]`}
     >
       <div className="flex items-center justify-between border-b border-line px-5 py-2.5">
         <h2 className="min-w-0 font-display text-xl text-ink [overflow-wrap:anywhere]">{title}</h2>

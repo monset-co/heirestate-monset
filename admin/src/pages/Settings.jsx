@@ -1,4 +1,5 @@
-import { Download } from "lucide-react";
+import { Download, Pencil, Trash2 } from "lucide-react";
+import { useMe } from "../me";
 import { useEffect, useRef, useState } from "react";
 import { useInstall, device } from "../install";
 import { supabase, run, every } from "../supabase";
@@ -121,6 +122,128 @@ function Alerts() {
   );
 }
 
+// What Mons remembers for good (mons_memories): the team's, in every chat, and your own, only in yours.
+// She saves them when told "remember…" or "from now on…"; here they're read, changed or deleted.
+const MEMORY_CAP = 50; // as admin/worker/mons.js
+function MonsMemory() {
+  const me = useMe();
+  const [list, setList] = useState(null);
+  const [error, setError] = useState("");
+  const [draft, setDraft] = useState({ body: "", mine: false });
+  const [editing, setEditing] = useState(null); // { id, body }
+  const load = () => run(supabase.from("mons_memories").select("id, owner, body").order("id")).then(setList, (e) => setError(e.message));
+  useEffect(() => void load(), []);
+
+  async function add(e) {
+    e.preventDefault();
+    const body = draft.body.trim();
+    if (!body) return;
+    setError("");
+    try {
+      const [m] = await run(supabase.from("mons_memories").insert({ body, owner: draft.mine ? me.email.toLowerCase() : null }).select("id, owner, body"));
+      setList((l) => [...l, m]);
+      setDraft({ body: "", mine: draft.mine });
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+  async function saveEdit(e) {
+    e.preventDefault();
+    const body = editing.body.trim();
+    if (!body) return;
+    try {
+      await run(supabase.from("mons_memories").update({ body, updated_at: new Date().toISOString() }).eq("id", editing.id));
+      setList((l) => l.map((m) => (m.id === editing.id ? { ...m, body } : m)));
+      setEditing(null);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+  // gone at once, with Undo: put back as it was (a new id; nothing points at it)
+  async function remove(m) {
+    try {
+      await run(supabase.from("mons_memories").delete().eq("id", m.id));
+      setList((l) => l.filter((x) => x.id !== m.id));
+      toast("Memory deleted", { action: { label: "Undo", run: () => run(supabase.from("mons_memories").insert({ owner: m.owner, body: m.body })).then(load, (e) => toast(e.message, { error: true })) } });
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  const group = (title, rows, sub) => (
+    <div className="grid gap-2">
+      <h3 className="text-sm font-semibold text-fg">
+        {title} <span className="font-normal text-muted tabular-nums">· {rows.length}/{MEMORY_CAP}</span>
+      </h3>
+      <p className="-mt-1 text-xs text-muted">{sub}</p>
+      {rows.length ? (
+        <ul className="divide-y divide-line rounded-lg border border-line">
+          {rows.map((m) =>
+            editing?.id === m.id ? (
+              <li key={m.id} className="p-2">
+                <form onSubmit={saveEdit} className="grid gap-2">
+                  <textarea value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })} maxLength={500} rows={2} autoFocus className={`${input} resize-y`} aria-label="The memory" />
+                  <div className="flex gap-2">
+                    <button className={btn}>Save</button>
+                    <button type="button" className={btnGhost} onClick={() => setEditing(null)}>Cancel</button>
+                  </div>
+                </form>
+              </li>
+            ) : (
+              <li key={m.id} className="flex items-start gap-2 py-1.5 pr-1 pl-3 text-sm">
+                <span className="min-w-0 flex-1 py-1.5 [overflow-wrap:anywhere]">{m.body}</span>
+                <button type="button" className="press grid size-9 shrink-0 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg" onClick={() => setEditing({ id: m.id, body: m.body })} aria-label={`Edit: ${m.body}`}>
+                  <Pencil className="size-4" aria-hidden />
+                </button>
+                <button type="button" className="press grid size-9 shrink-0 place-items-center rounded-md text-muted hover:bg-sunken hover:text-danger" onClick={() => remove(m)} aria-label={`Delete: ${m.body}`}>
+                  <Trash2 className="size-4" aria-hidden />
+                </button>
+              </li>
+            )
+          )}
+        </ul>
+      ) : (
+        <p className="rounded-lg border border-dashed border-line px-3 py-3 text-sm text-muted">Nothing yet.</p>
+      )}
+    </div>
+  );
+
+  return (
+    <section className={`${card} grid gap-4 p-5`} aria-labelledby="memory-title">
+      <div>
+        <h2 id="memory-title" className="font-display text-xl text-ink">Mons' memory</h2>
+        <p className="mt-1 max-w-prose text-sm text-muted">
+          What Mons always keeps in mind, in every chat. Tell her “remember…” or “from now on…” and she saves it here; you can also add, change or delete them yourself.
+        </p>
+      </div>
+      <ErrorNote error={error} />
+      {!list ? (
+        <Skeleton className="h-24 w-full" />
+      ) : (
+        <>
+          {group("Team", list.filter((m) => !m.owner), "Everyone's: used in the team chat and in every private chat.")}
+          {group("Just you", list.filter((m) => m.owner), "Only yours: used in your private chat, and when you ask her in the team chat. No one else sees these.")}
+          <form onSubmit={add} className="grid gap-2">
+            <label className="grid gap-1 text-sm font-medium text-fg">
+              Add a memory
+              <textarea value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} maxLength={500} rows={2} placeholder="e.g. Always write prices as ₱ with commas, never “PHP”." className={`${input} resize-y font-normal`} />
+            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={draft.mine} onChange={(e) => setDraft({ ...draft, mine: e.target.checked })} className="size-4" />
+                Just for me
+              </label>
+              <button className={`${btn} ml-auto`} disabled={!draft.body.trim() || list.filter((m) => !m.owner === !draft.mine).length >= MEMORY_CAP}>
+                Save memory
+              </button>
+            </div>
+          </form>
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function Settings() {
   const [s, setS] = useState(null);
   const [saved, setSaved] = useState(null);
@@ -223,6 +346,7 @@ export default function Settings() {
         </div>
       </form>
       <div className="mt-6 grid max-w-3xl gap-6">
+        <MonsMemory />
         <InstallApp />
         <Alerts />
         <Section title="Export all data" sub="Every listing, lead and commission row, as CSV files that open in Excel or Google Sheets.">

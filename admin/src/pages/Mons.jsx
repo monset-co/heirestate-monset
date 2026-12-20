@@ -4,7 +4,7 @@
 // also the panel on every desktop page (MonsPanel, in Shell.jsx), which tells her the page. Files can be
 // dropped, pasted or attached (screenshots, flyers, PDF price lists): they go to the mons-uploads
 // bucket and the Worker hands them to her with the message.
-import { Check, ChevronDown, Copy, Download, FileText, Mic, Paperclip, Pencil, Send, Sparkles, Square, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Pause, Download, FileText, Mic, Paperclip, Pencil, Send, Sparkles, Square, Undo2, X } from "lucide-react";
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { supabase, run } from "../supabase";
@@ -58,6 +58,12 @@ async function download(f) {
 function DocPreview({ file, onClose }) {
   const host = useRef(null);
   const [state, setState] = useState({ loading: true });
+  const [actual, setActual] = useState(false); // true: the page at its real size, to read small print
+  const [shrunk, setShrunk] = useState(false); // the page is drawn smaller than its real size
+  const fitRef = useRef(null);
+  const actualRef = useRef(actual);
+  actualRef.current = actual;
+  useEffect(() => fitRef.current?.(), [actual]);
   useEffect(() => {
     let alive = true;
     let href;
@@ -87,7 +93,13 @@ function DocPreview({ file, onClose }) {
         if (wrap) {
           // the widest page and the wrapper's 30px grey margin each side, measured once before any zoom
           const paper = Math.max(...[...wrap.querySelectorAll("section")].map((p) => p.offsetWidth)) + 60;
-          const fitWidth = () => host.current && (wrap.style.zoom = String(Math.min(1, host.current.clientWidth / paper)));
+          const fitWidth = () => {
+            if (!host.current) return;
+            const z = Math.min(1, host.current.clientWidth / paper);
+            setShrunk(z < 1);
+            wrap.style.zoom = String(actualRef.current ? 1 : z);
+          };
+          fitRef.current = fitWidth;
           fitWidth();
           ro = new ResizeObserver(fitWidth);
           ro.observe(host.current);
@@ -104,7 +116,7 @@ function DocPreview({ file, onClose }) {
     };
   }, [file.path]);
   return (
-    <Modal open onClose={onClose} title={file.name} guard={false}>
+    <Modal open onClose={onClose} title={file.name} guard={false} wide>
       <div className="grid gap-3">
         <ErrorNote error={state.error} />
         {state.loading && <SkeletonRows n={4} />}
@@ -114,6 +126,11 @@ function DocPreview({ file, onClose }) {
             <a href={state.href} download={file.name} className={btn}>
               <Download className="size-4" aria-hidden /> Download Word file
             </a>
+          )}
+          {shrunk && (
+            <button type="button" className={btnGhost} onClick={() => setActual((a) => !a)} aria-pressed={actual}>
+              {actual ? "Fit to screen" : "Actual size"}
+            </button>
           )}
           <button type="button" className={btnGhost} onClick={onClose}>
             Close
@@ -327,13 +344,16 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   const [listening, setListening] = useState(false);
   const [hearing, setHearing] = useState(false); // the mic picks up a voice right now
   const [tidying, setTidying] = useState(false); // the dictated words are getting their punctuation
+  const [paused, setPaused] = useState(false); // dictation paused: the words so far wait in the box; the mic carries on after them
   const [intro, setIntro] = useState(false); // phones: the line under "Mons" and the usage, folded away until asked
   // phones, while typing: the part of the screen above the keyboard. The chat is pinned there over
   // the tab bar, so the keyboard covers the tabs and the page doesn't slide up under the finger
   const [kb, setKb] = useState(null);
   const fit = () => {
     const vv = window.visualViewport;
-    setKb(!panel && vv && matchMedia("(pointer: coarse)").matches && document.activeElement === box.current ? { top: vv.offsetTop, height: vv.height } : null);
+    const next = !panel && vv && matchMedia("(pointer: coarse)").matches && document.activeElement === box.current ? { top: Math.round(vv.offsetTop), height: Math.round(vv.height) } : null;
+    // only a real change re-draws the chat: scrolling fires this many times a second
+    setKb((was) => (was?.top === next?.top && was?.height === next?.height ? was : next));
   };
   useEffect(() => {
     const vv = window.visualViewport;
@@ -346,6 +366,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
   const sendNow = useRef(null); // the latest send(), for when dictation ends
   // dictate into the box, after what's already typed; tap again to stop and send it
   function listen() {
+    setPaused(false);
     if (rec.current) {
       rec.current.sendOnEnd = true; // sent once the last words are in (onend)
       return rec.current.stop();
@@ -364,22 +385,32 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
       rec.current = null;
       setListening(false);
       setHearing(false);
+      if (r.dropped) return; // sent with Send, or the page closed: nothing to put back in the box
       // the browser gives bare words: Mons puts the commas and full stops in (the plain words if that fails)
       const raw = r.said.slice(before.length).trim();
       let said = r.said;
-      if (raw) {
+      // some phones' dictation already puts punctuation in: then there's nothing to add
+      if (raw && !/[.,?!]/.test(raw)) {
         setTidying(true);
         said = before + (await api("mons/punctuate", { text: raw }).then((x) => x.text || raw, () => raw));
         setTidying(false);
         setText(said);
       }
       if (r.sendOnEnd && said.trim()) sendNow.current(null, said, true);
+      else if (r.pausing) setPaused(true);
     };
     r.start();
     rec.current = r;
     setListening(true);
   }
-  useEffect(() => () => rec.current?.abort(), []);
+  // pause: the browser can't hold a dictation open, so this one ends (its words get their punctuation)
+  // and the mic starts a fresh one after them
+  function pauseListening() {
+    if (!rec.current) return;
+    rec.current.pausing = true;
+    rec.current.stop();
+  }
+  useEffect(() => () => rec.current && ((rec.current.dropped = true), rec.current.abort()), []);
 
   // dropped, pasted or picked: the ones she can read, up to five
   function add(list) {
@@ -427,7 +458,9 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
     const body = said.trim();
     const sending = withFiles ? files : [];
     if ((!body && !sending.length) || busy) return;
-    rec.current?.abort(); // a late result would refill the box after it's cleared
+    // a late result, or the punctuation coming back, would refill the box after it's cleared
+    if (rec.current) (rec.current.dropped = true), rec.current.abort();
+    setPaused(false);
     if (!auto) spent.current = 0; // their own message: a new task
     setPause(null);
     setBusy(true);
@@ -754,7 +787,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
             ))}
           </ul>
         )}
-        {(listening || tidying) && (
+        {(listening || tidying || paused) && (
           <p className="mb-2 flex items-center gap-2 rounded-full border border-danger/30 bg-danger/5 px-3 py-1.5 text-xs text-fg" role="status">
             {listening ? (
               <>
@@ -765,8 +798,19 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
                 <span className="mic-bars flex h-4 items-center gap-0.5 text-danger" data-hearing={hearing || undefined} aria-hidden>
                   <i /><i /><i /><i /><i />
                 </span>
-                <span className="flex-1">{hearing ? "Listening…" : "Mic on: go ahead and talk"}</span>
-                <span className="text-muted">Tap the mic to send</span>
+                <span className="sr-only">Mic on</span>
+                <span className="flex-1" aria-hidden>{hearing ? "Listening…" : "Mic on: go ahead and talk"}</span>
+                <button type="button" onClick={pauseListening} className="-my-1 flex min-h-8 items-center gap-1 rounded-full border border-line bg-surface px-2.5 font-semibold text-fg pointer-coarse:min-h-10">
+                  <Pause className="size-3.5" aria-hidden /> Pause
+                </button>
+              </>
+            ) : paused && !tidying ? (
+              <>
+                <Pause className="size-3.5 text-muted" aria-hidden />
+                <span className="flex-1">Paused. Tap the mic to carry on, or Send.</span>
+                <button type="button" onClick={() => setPaused(false)} className="-my-1 min-h-8 rounded-full px-2.5 text-muted hover:text-fg pointer-coarse:min-h-10">
+                  Done
+                </button>
               </>
             ) : (
               <span className="text-muted motion-safe:animate-pulse">Adding punctuation…</span>
@@ -780,7 +824,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
             <Paperclip className="size-4" aria-hidden />
           </button>
           {Speech && (
-            <button type="button" className={`${btnGhost} ${listening ? "!border-danger bg-danger/10 text-danger" : ""}`} onClick={listen} disabled={busy || tidying} aria-pressed={listening} aria-label={listening ? "Stop dictating and send" : "Dictate"}>
+            <button type="button" className={`${btnGhost} ${listening ? "!border-danger bg-danger/10 text-danger" : ""}`} onClick={listen} disabled={busy || tidying} aria-pressed={listening} aria-label={listening ? "Stop dictating and send" : paused ? "Carry on dictating" : "Dictate"}>
               <Mic className="size-4" aria-hidden />
             </button>
           )}
@@ -813,7 +857,7 @@ export function MonsChat({ alone = false, page = null, onClose, tabs }) {
               <Square className="size-4 fill-current" aria-hidden />
             </button>
           ) : (
-            <button className={btn} disabled={!text.trim() && !files.length} aria-label="Send">
+            <button className={btn} disabled={tidying || (!text.trim() && !files.length)} aria-label="Send">
               <Send className="size-4" aria-hidden />
             </button>
           )}
